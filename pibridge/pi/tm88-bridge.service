@@ -1,0 +1,19 @@
+[Unit]
+Description=TM-T88V print bridge (raw 9100 + web jobs + HTTP UI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pibridge
+Group=lp
+EnvironmentFile=/etc/pibridge/tm88.env
+ExecStart=/usr/bin/python3 /opt/pibridge/tm88_bridge.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

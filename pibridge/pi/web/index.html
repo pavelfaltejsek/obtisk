@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TM-T88V</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; display: flex; gap: .6rem; align-items: center; }
+  .dot { width: .8rem; height: .8rem; border-radius: 50%; background: gray; }
+  .dot.ok { background: #2a2; } .dot.warn { background: #e90; } .dot.err { background: #d22; }
+  textarea { width: 100%; box-sizing: border-box; height: 260px; font: 14px/1.35 ui-monospace, monospace; }
+  .row { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin: .6rem 0; }
+  button { padding: .55rem 1.1rem; font-size: 1rem; cursor: pointer; }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; margin-top: 1rem; }
+  td, th { text-align: left; padding: .25rem .4rem; border-bottom: 1px solid #8884; }
+  #meta { font-size: .85rem; opacity: .75; }
+  #ruler { font: 14px ui-monospace, monospace; opacity: .5; white-space: pre; }
+</style>
+</head>
+<body>
+<h1><span id="dot" class="dot"></span> <span id="title">TM-T88V</span></h1>
+<div id="meta">…</div>
+<p id="links" style="font-size:.85rem"><a id="si-link" href="#" style="color:inherit">SportIdent → MeOS</a></p>
+
+<div id="ruler">|---------|---------|---------|---------|-</div>
+<textarea id="text" placeholder="Text to print (42 chars per line, font A)"></textarea>
+<div class="row">
+  <label><input type="checkbox" id="big"> Large font</label>
+  <label><input type="checkbox" id="cut" checked> Cut</label>
+  <label>Copies <input type="number" id="copies" value="1" min="1" max="20" style="width:4rem"></label>
+</div>
+<div class="row">
+  <button id="print">Print</button>
+  <button id="test">Test page</button>
+  <button id="refresh">Check printer</button>
+  <span id="msg"></span>
+</div>
+
+<table>
+  <thead><tr><th>Time</th><th>Source</th><th>Bytes</th><th>Waited [s]</th></tr></thead>
+  <tbody id="history"></tbody>
+</table>
+
+<script>
+const token = new URLSearchParams(location.search).get("token") || "";
+const $ = id => document.getElementById(id);
+$("si-link").href = `${location.protocol}//${location.hostname}:8081/` + (token ? `?token=${encodeURIComponent(token)}` : "");
+
+async function api(path, opts = {}) {
+  opts.headers = { ...(opts.headers || {}), ...(token ? { Authorization: "Bearer " + token } : {}) };
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+
+function flash(text) { $("msg").textContent = text; setTimeout(() => $("msg").textContent = "", 3000); }
+
+function renderStatus(s) {
+  const st = s.status || {};
+  let cls = "", label = "unknown";
+  if (st.error) { cls = "err"; label = st.error; }
+  else if (st.paper === "end" || st.online === false) { cls = "err"; label = st.paper === "end" ? "paper out" : "offline"; }
+  else if (st.paper === "near_end") { cls = "warn"; label = "paper low"; }
+  else if (st.online) { cls = "ok"; label = "ready"; }
+  $("dot").className = "dot " + cls;
+  $("title").textContent = s.printer_id + (s.mock ? " (mock)" : "");
+  $("meta").textContent = `${label} · queue ${s.queue} · ${s.device} · web polling ${s.polling ? "on" : "off"}`;
+  $("history").innerHTML = s.history.map(h =>
+    `<tr><td>${h.time}</td><td>${h.source}</td><td>${h.bytes}</td><td>${h.wait_s}</td></tr>`).join("");
+}
+
+async function poll() {
+  try { renderStatus(await api("/api/status")); } catch (e) { $("meta").textContent = "error: " + e.message; }
+}
+
+$("print").onclick = async () => {
+  try {
+    const j = await api("/api/print/text", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: $("text").value, big: $("big").checked,
+                             cut: $("cut").checked, copies: +$("copies").value })
+    });
+    flash(`queued ${j.queued}×`); poll();
+  } catch (e) { flash("error: " + e.message); }
+};
+$("test").onclick = async () => { try { await api("/api/print/test", { method: "POST" }); flash("queued"); poll(); } catch (e) { flash("error: " + e.message); } };
+$("refresh").onclick = async () => { try { await api("/api/status/refresh", { method: "POST" }); poll(); } catch (e) { flash("error: " + e.message); } };
+
+poll(); setInterval(poll, 3000);
+</script>
+</body>
+</html>

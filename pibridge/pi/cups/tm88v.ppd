@@ -1,0 +1,86 @@
+*PPD-Adobe: "4.3"
+*% Epson TM-T88V receipt printer behind pibridge (CUPS raster -> rastertotm88 -> socket://127.0.0.1:9100).
+*% Page width = printable width (72 mm = 512 dots @ 180 dpi); blank space above/below content is trimmed.
+*FormatVersion: "4.3"
+*FileVersion: "1.0"
+*LanguageVersion: English
+*LanguageEncoding: ISOLatin1
+*PCFileName: "TM88VPB.PPD"
+*Manufacturer: "Epson"
+*Product: "(TM-T88V)"
+*ModelName: "Epson TM-T88V pibridge"
+*ShortNickName: "Epson TM-T88V (pibridge)"
+*NickName: "Epson TM-T88V (pibridge)"
+*PSVersion: "(3010.000) 0"
+*LanguageLevel: "3"
+*ColorDevice: False
+*DefaultColorSpace: Gray
+*FileSystem: False
+*Throughput: "1"
+*LandscapeOrientation: Plus90
+*TTRasterizer: Type42
+*cupsVersion: 2.4
+*cupsModelNumber: 0
+*cupsManualCopies: True
+*cupsFilter: "application/vnd.cups-raster 0 rastertotm88"
+*cupsLanguages: "en"
+
+*OpenUI *PageSize/Media Size: PickOne
+*OrderDependency: 10 AnySetup *PageSize
+*DefaultPageSize: X72MMY297MM
+*PageSize X72MMY297MM/Roll 80 mm (long, trimmed): "<</PageSize[204 842]/ImagingBBox null>>setpagedevice"
+*PageSize X72MMY200MM/Roll 80 mm, 200 mm: "<</PageSize[204 567]/ImagingBBox null>>setpagedevice"
+*PageSize X72MMY100MM/Roll 80 mm, 100 mm: "<</PageSize[204 283]/ImagingBBox null>>setpagedevice"
+*PageSize X72MMY50MM/Roll 80 mm, 50 mm: "<</PageSize[204 142]/ImagingBBox null>>setpagedevice"
+*CloseUI: *PageSize
+
+*OpenUI *PageRegion/Media Size: PickOne
+*OrderDependency: 10 AnySetup *PageRegion
+*DefaultPageRegion: X72MMY297MM
+*PageRegion X72MMY297MM/Roll 80 mm (long, trimmed): "<</PageSize[204 842]/ImagingBBox null>>setpagedevice"
+*PageRegion X72MMY200MM/Roll 80 mm, 200 mm: "<</PageSize[204 567]/ImagingBBox null>>setpagedevice"
+*PageRegion X72MMY100MM/Roll 80 mm, 100 mm: "<</PageSize[204 283]/ImagingBBox null>>setpagedevice"
+*PageRegion X72MMY50MM/Roll 80 mm, 50 mm: "<</PageSize[204 142]/ImagingBBox null>>setpagedevice"
+*CloseUI: *PageRegion
+
+*DefaultImageableArea: X72MMY297MM
+*ImageableArea X72MMY297MM: "0 0 204 842"
+*ImageableArea X72MMY200MM: "0 0 204 567"
+*ImageableArea X72MMY100MM: "0 0 204 283"
+*ImageableArea X72MMY50MM: "0 0 204 142"
+
+*DefaultPaperDimension: X72MMY297MM
+*PaperDimension X72MMY297MM: "204 842"
+*PaperDimension X72MMY200MM: "204 567"
+*PaperDimension X72MMY100MM: "204 283"
+*PaperDimension X72MMY50MM: "204 142"
+
+*OpenUI *Resolution/Resolution: PickOne
+*OrderDependency: 20 AnySetup *Resolution
+*DefaultResolution: 180dpi
+*Resolution 180dpi/180 DPI: "<</HWResolution[180 180]>>setpagedevice"
+*CloseUI: *Resolution
+
+*OpenUI *ColorModel/Color Mode: PickOne
+*OrderDependency: 30 AnySetup *ColorModel
+*DefaultColorModel: Gray
+*ColorModel Gray/Black and White: "<</cupsColorOrder 0/cupsColorSpace 3/cupsBitsPerColor 1>>setpagedevice"
+*CloseUI: *ColorModel
+
+*OpenUI *CutMode/Paper Cut: PickOne
+*OrderDependency: 40 AnySetup *CutMode
+*DefaultCutMode: Page
+*CutMode Page/After Every Page: ""
+*CutMode Job/After the Job: ""
+*CutMode None/Never: ""
+*CloseUI: *CutMode
+
+*OpenUI *TrimBlank/Trim Blank Paper: Boolean
+*OrderDependency: 40 AnySetup *TrimBlank
+*DefaultTrimBlank: True
+*TrimBlank True/Yes: ""
+*TrimBlank False/No: ""
+*CloseUI: *TrimBlank
+
+*DefaultFont: Courier
+*Font Courier: Standard "(001.004)" Standard ROM

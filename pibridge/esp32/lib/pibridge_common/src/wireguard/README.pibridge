@@ -1,0 +1,9 @@
+Vendored from https://github.com/ciniml/WireGuard-ESP32-Arduino (v0.1.5, commit 3048281, BSD-3-Clause, see LICENSE).
+Only the protocol core + crypto; the Arduino wrapper (WireGuard.cpp) is replaced by ../wg_tunnel.cpp.
+Changes (grep "pibridge"):
+- wireguardif.c: esp_netif instead of tcpip_adapter (ESP-IDF 5 / Arduino core 3)
+- wireguardif.c: incoming packets are checked against AllowedIPs by SOURCE address (upstream used the destination)
+- wireguardif.c/.h: wireguardif_add_allowed_ip(), wireguardif_peer_handshake_millis()
+- wireguard-platform.h: WIREGUARD_MAX_SRC_IPS 4
+- wireguard-platform.c: esp_fill_random() instead of mbedtls ctr_drbg; tai64n nanoseconds fixed (was microseconds)
+- wireguard.h: prototype for handshake_destroy() (implicit declaration is an error with GCC 14)

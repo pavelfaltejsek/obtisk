@@ -1,0 +1,139 @@
+#!/usr/bin/python3
+"""CUPS filter: CUPS raster -> ESC/POS (GS v 0 bit image) for Epson TM-T88V.
+
+Usage (called by cupsd): rastertotm88 job user title copies options [file]
+
+Input is uncompressed CUPS raster (v1 "RaSt" / v3 "RaS3", as written by
+pdftoraster/gstoraster) in 1-bit or 8-bit gray. The PPD asks for 1-bit K,
+which is passed through almost as is. Each page is cropped to the printer
+width (512 dots @ 180 dpi), blank rows at both ends are trimmed so a long page
+becomes a receipt of the right length, and the paper is cut.
+
+Options (PPD): CutMode=Page|Job|None, TrimBlank=True|False
+Stdlib only.
+"""
+import struct
+import sys
+
+MAX_DOTS = 512                  # TM-T88V, 80 mm paper, 72 mm print width
+ROW_BYTES = MAX_DOTS // 8
+BAND_ROWS = 128                 # rows per GS v 0 command
+HEADER_SIZE = 1796              # cups_page_header2_t
+SYNC = {b"RaSt": ">", b"RaS3": ">", b"tSaR": "<", b"3SaR": "<"}
+CSPACE_K = 3                    # 1 = black; every other gray space: 1 = white
+EDGE_MARGIN_ROWS = 24             # ~3.4 mm kept above and below the content
+
+INIT = b"\x1b@"
+CUT = b"\x1dVB\x00"             # feed to cutter + partial cut
+FEED_GAP = b"\x1bJ\x30"         # ~6.8 mm gap between pages when not cutting
+
+
+def log(level: str, msg: str) -> None:
+    sys.stderr.write(f"{level}: rastertotm88: {msg}\n")
+    sys.stderr.flush()
+
+
+def read_exact(f, n: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = f.read(n - len(buf))
+        if not chunk:
+            break
+        buf += chunk
+    return bytes(buf)
+
+
+def parse_options(s: str) -> dict:
+    opts = {}
+    for item in s.split():
+        key, _, value = item.partition("=")
+        opts[key] = value if value else "True"
+    return opts
+
+
+def to_mono(line: bytes, bpp: int, cspace: int) -> bytes:
+    """Return one row as packed 1-bit, black = 1, exactly ROW_BYTES long."""
+    if bpp == 1:
+        row = line if cspace == CSPACE_K else bytes(b ^ 0xFF for b in line)
+    elif bpp == 8:
+        dark = (lambda v: v >= 128) if cspace == CSPACE_K else (lambda v: v < 128)
+        pixels = line[:MAX_DOTS]
+        out = bytearray((len(pixels) + 7) // 8)
+        for i, v in enumerate(pixels):
+            if dark(v):
+                out[i >> 3] |= 0x80 >> (i & 7)
+        row = bytes(out)
+    else:
+        raise ValueError(f"unsupported bits per pixel: {bpp}")
+    return row[:ROW_BYTES].ljust(ROW_BYTES, b"\x00")
+
+
+def bit_image(rows: list) -> bytes:
+    out = bytearray()
+    for i in range(0, len(rows), BAND_ROWS):
+        band = rows[i:i + BAND_ROWS]
+        out += b"\x1dv0\x00" + struct.pack("<HH", ROW_BYTES, len(band))
+        out += b"".join(band)
+    return bytes(out)
+
+
+def main() -> int:
+    if len(sys.argv) not in (6, 7):
+        sys.stderr.write("Usage: rastertotm88 job user title copies options [file]\n")
+        return 1
+    opts = parse_options(sys.argv[5])
+    cut_mode = opts.get("CutMode", "Page")
+    trim = opts.get("TrimBlank", "True").lower() not in ("false", "no", "off")
+
+    f = open(sys.argv[6], "rb") if len(sys.argv) == 7 else sys.stdin.buffer
+    out = sys.stdout.buffer
+
+    sync = read_exact(f, 4)
+    if sync not in SYNC:
+        log("ERROR", f"unsupported raster stream (sync {sync!r}; compressed RaS2 is not supported)")
+        return 1
+    endian = SYNC[sync]
+
+    out.write(INIT)
+    pages = 0
+    while True:
+        hdr = read_exact(f, HEADER_SIZE)
+        if len(hdr) < HEADER_SIZE:
+            break
+        width, height, _mt, _bpc, bpp, bpl, _order, cspace = struct.unpack_from(endian + "8I", hdr, 372)
+        pages += 1
+        log("INFO", f"page {pages}: {width}x{height}, {bpp} bpp, colorspace {cspace}")
+        if width > MAX_DOTS:
+            log("DEBUG", f"page is {width} dots wide, cropping to {MAX_DOTS}")
+
+        rows = []
+        for _ in range(height):
+            line = read_exact(f, bpl)
+            if len(line) < bpl:
+                log("ERROR", "unexpected end of raster data")
+                break
+            rows.append(to_mono(line, bpp, cspace))
+
+        if trim:
+            empty = bytes(ROW_BYTES)
+            top = next((i for i, r in enumerate(rows) if r != empty), None)
+            if top is None:
+                log("INFO", f"page {pages} is blank, skipped")
+                continue
+            bottom = len(rows) - next(i for i, r in enumerate(reversed(rows)) if r != empty)
+            pad = [empty] * EDGE_MARGIN_ROWS
+            rows = pad + rows[top:bottom] + pad
+
+        out.write(bit_image(rows))
+        out.write(CUT if cut_mode == "Page" else FEED_GAP)
+        out.flush()
+        sys.stderr.write(f"PAGE: {pages} 1\n")
+
+    if cut_mode == "Job" and pages:
+        out.write(CUT)
+    out.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

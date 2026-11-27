@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SportIdent → MeOS</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; }
+  h2 { font-size: 1.05rem; display: flex; gap: .6rem; align-items: center; margin: 1.4rem 0 .4rem; }
+  .dot { width: .8rem; height: .8rem; border-radius: 50%; background: gray; flex: none; }
+  .dot.ok { background: #2a2; } .dot.warn { background: #e90; } .dot.err { background: #d22; }
+  .row { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin: .6rem 0; }
+  label { display: flex; gap: .4rem; align-items: center; }
+  input[type=text], input[type=number], select { padding: .4rem; font-size: 1rem; }
+  button { padding: .55rem 1.1rem; font-size: 1rem; cursor: pointer; }
+  .meta { font-size: .9rem; opacity: .8; }
+  .warn-text { color: #c70; font-size: .9rem; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; margin-top: .6rem; }
+  td, th { text-align: left; padding: .25rem .4rem; border-bottom: 1px solid #8884; white-space: nowrap; }
+  td button { padding: .15rem .5rem; font-size: .85rem; }
+  .err-cell { color: #d22; white-space: normal; }
+  .rental { color: #d22; font-weight: 600; }
+  textarea { width: 100%; box-sizing: border-box; height: 4.5rem; font: .95rem ui-monospace, monospace; }
+  a { color: inherit; }
+  details { margin: 1.6rem 0 2rem; border-top: 1px solid #8884; padding-top: .6rem; }
+  details summary { cursor: pointer; font-weight: 600; font-size: 1.05rem; }
+  .help h3 { font-size: .98rem; margin: 1.1rem 0 .3rem; }
+  .help p, .help li { font-size: .92rem; line-height: 1.45; }
+  .help ol, .help ul { padding-left: 1.3rem; margin: .3rem 0; }
+  .help code { font: .88em ui-monospace, monospace; background: #8882; padding: 0 .25em; border-radius: 3px; }
+  .help dt { font-weight: 600; font-size: .92rem; margin-top: .4rem; }
+  .help dd { margin: 0 0 .2rem 1rem; font-size: .92rem; }
+  .stations div { margin: .15rem 0; }
+  .ann-buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin: .6rem 0; }
+  .ann-buttons button { border: 0; border-radius: 6px; color: #fff; font-weight: 600; }
+  .b-ok { background: #1a7f1a; } .b-place { background: #d9a400; color: #000 !important; }
+  .b-disq { background: #aa1111; } .b-rental { background: #e02020; }
+  .b-unknown { background: #6e28a0; } .b-text { background: #2a3550; }
+  #anncur { padding: .6rem .8rem; border-radius: 6px; margin: .4rem 0; font-weight: 600; }
+  pre.api { font: .82rem ui-monospace, monospace; background: #8882; padding: .5rem; border-radius: 4px; overflow-x: auto; }
+</style>
+</head>
+<body>
+<h1>SportIdent → MeOS TCP</h1>
+<p class="meta">The Pi reads cards on the station (and SRR radio dongles) and sends them to MeOS
+  (<i>SportIdent → TCP input</i>, MeOS listens on a port). <a href="#" id="printer">Printer page</a> ·
+  <a href="#" id="displaylink">Display page</a></p>
+
+<h2>Announcement</h2>
+<div class="row">
+  <label>Card <input type="number" id="a_card" style="width:8rem"></label>
+  <label>Name <input type="text" id="a_name" size="18"></label>
+  <label>Place <input type="number" id="a_place" min="1" value="1" style="width:4.5rem"></label>
+  <label>Text <input type="text" id="a_text" size="18" placeholder="optional"></label>
+  <label><input type="checkbox" id="a_sound" checked> sound</label>
+</div>
+<div class="ann-buttons" id="annbtns">
+  <button type="button" class="b-ok" data-type="ok">Punching OK</button>
+  <button type="button" class="b-place" data-type="place">n. place</button>
+  <button type="button" class="b-disq" data-type="disq">DISQ :(</button>
+  <button type="button" class="b-rental" data-type="rental">Rental card</button>
+  <button type="button" class="b-unknown" data-type="unknown">Unknown card → IT</button>
+  <button type="button" class="b-text" data-type="text">Text</button>
+  <button type="button" id="aclear">Clear</button>
+</div>
+<div id="anncur" class="meta">no announcement</div>
+<div id="sound" class="meta"></div>
+
+<form id="form">
+  <div class="row">
+    <label>MeOS host <input type="text" id="host" placeholder="10.10.10.2" size="18" required></label>
+    <label>Port <input type="number" id="port" min="1" max="65535" style="width:6rem" required></label>
+  </div>
+  <div class="row">
+    <label>Time unit
+      <select id="units">
+        <option value="10">tenths of a second (MeOS 4.x)</option>
+        <option value="1">seconds (MeOS 3.x)</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="enabled"> Forward to MeOS</label>
+  </div>
+  <label style="display:block;margin:.6rem 0">Rental cards (numbers or ranges, e.g. <code>8001 8002 8100-8150</code>)
+    <textarea id="rental" placeholder="none"></textarea></label>
+  <div class="row">
+    <button type="submit">Save</button>
+    <span id="msg"></span>
+  </div>
+  <p class="meta">While forwarding is on, the Pi owns the station and raw access on TCP 10001 (ser2net) is blocked.</p>
+</form>
+
+<h2><span id="sdot" class="dot"></span> Stations</h2>
+<div id="station" class="meta stations">…</div>
+
+<h2><span id="ldot" class="dot"></span> MeOS connection</h2>
+<div id="link" class="meta">…</div>
+
+<h2>Readouts</h2>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Read</th><th>Card</th><th>Type</th><th>Punches</th><th>Start</th><th>Finish</th><th>Sent</th><th></th></tr></thead>
+  <tbody id="history"></tbody>
+</table>
+</div>
+
+<details class="help">
+  <summary>Help</summary>
+
+  <h3>How it works</h3>
+  <p>The Pi talks to the SportIdent station itself, reads every inserted card and sends the
+  result to MeOS over the network. MeOS only listens on a TCP port; the Pi is the one that
+  connects. If MeOS is not reachable, readouts wait in a queue and are sent as soon as the
+  connection comes back.</p>
+
+  <h3>Setting up MeOS</h3>
+  <ol>
+    <li>In MeOS open the <i>SportIdent</i> page and start the <b>TCP input</b> on a port
+      (for example <code>10000</code>).</li>
+    <li>Allow incoming connections on that port in the firewall of the MeOS computer
+      (on a Mac with MeOS under Wine: allow Wine in System Settings → Network → Firewall).</li>
+    <li>On this page enter the MeOS computer's address and the port, keep the time unit at
+      <i>tenths of a second</i> for MeOS 4.x (<i>seconds</i> only for MeOS 3.x),
+      tick <b>Forward to MeOS</b> and press <b>Save</b>.</li>
+    <li><b>MeOS connection</b> should turn green (<i>connected</i>). Insert a card – it appears
+      under <b>Readouts</b> with ✓ once it has been sent.</li>
+  </ol>
+  <p>Over WireGuard use the MeOS computer's VPN address (<code>10.10.10.x</code>).</p>
+
+  <h3>Station requirements</h3>
+  <ul>
+    <li>Mode <b>readout</b>, <b>extended protocol</b> on, <b>handshake</b> on, <b>autosend</b> off,
+      38400 baud. The current settings are shown under <b>Station</b>; problems appear in orange.</li>
+    <li>A control/start/finish station with autosend also works – each punch is sent as a single punch.</li>
+    <li>Supported cards: SI5, SI6, SI8, SI9, SI10, SI11, SIAC, pCard, tCard.</li>
+    <li>The station beeps only after the card has been read completely.</li>
+  </ul>
+
+  <h3>Station shared with port 10001</h3>
+  <p>The station can be used either here or as a raw serial port on TCP <code>10001</code>
+  (ser2net, MeOS reads the station itself via <code>si_connect.sh</code>), not both at once.
+  While <b>Forward to MeOS</b> is ticked, the Pi owns the station and connections to 10001 are
+  refused. Untick it to give the station back to 10001. If someone is connected to 10001,
+  this page shows <i>station in use</i> until they disconnect.</p>
+
+  <h3>SRR radio dongles</h3>
+  <p>Every SportIdent device plugged into the Pi is used at the same time – e.g. the readout station
+  plus one or two SRR USB dongles receiving radio punches from SIAC cards (finish, control).
+  Radio punches are forwarded to MeOS as single punches. The same punch received twice (two dongles on
+  the red and blue channel) is forwarded only once; the counter shows how many duplicates were dropped.
+  A dongle that does not answer the handshake is still listened to (<i>listening</i>); it turns
+  <i>ready</i> with the first punch. The dongle must be in extended protocol (SI-Config+).</p>
+
+  <h3>Announcements</h3>
+  <p>The results system (or the buttons above) posts an announcement; the LCD shows it full screen,
+  the <a href="/display">display page</a> (monitor / tablet, click once to enable its sound) mirrors
+  it and the Pi plays a sound (ALSA, e.g. an I2S amplifier). Button K1 or <b>Clear</b> dismisses it.</p>
+<pre class="api">POST http://&lt;PI&gt;:8081/api/announce      (JSON, form fields or query string; CORS open)
+  type    ok | place | disq | rental | unknown | text
+  place   number (type place)          card   SI card number
+  name    competitor                   club, time   optional
+  text    extra line (type text: the message)   title  overrides the big text
+  seconds on screen (default ok 8, place 12, disq 15, rental/unknown 20)
+  sound   true / false
+
+curl -d type=place -d place=7 -d card=8123456 -d name='Jan Novák' http://&lt;PI&gt;:8081/api/announce
+curl -H 'Content-Type: application/json' -d '{"type":"unknown","card":2001234}' http://&lt;PI&gt;:8081/api/announce
+
+GET  /api/announce          current + last 20 + sound tables
+POST /api/announce/clear    dismiss
+POST /api/announce/sound    type=… plays a sound on the Pi (test the speaker)</pre>
+  <p>If <code>HTTP_TOKEN</code> is set, send <code>Authorization: Bearer &lt;token&gt;</code> or <code>?token=</code>.
+  A card on the rental list gets an extra “return the card” strip even if the announcement does not say so.
+  Own sounds: put <code>ok.wav</code>, <code>place.wav</code>, … into <code>/etc/pibridge/sounds/</code>.</p>
+
+  <h3>Rental cards</h3>
+  <p>Card numbers entered under <b>Rental cards</b> are marked <span class="rental">rental</span> in the
+  table and the LCD on the Pi shows a red <b>VRAŤ ČIP</b> (return the card) screen when one is read.
+  Separate numbers with spaces, commas or new lines; <code>8100-8150</code> is a range. Saving the list
+  does not interrupt the MeOS connection.</p>
+
+  <h3>LCD and button</h3>
+  <p>The 3.2" display on the Pi shows the network addresses, WireGuard, MeOS, station and printer state.
+  After each readout it shows <b>OK</b> (green), <b>VRAŤ ČIP</b> (red, rental card), <b>CHYBA</b>
+  (orange, card cannot be sent) or <b>ZNOVU</b> (red, readout failed – insert the card again).
+  Button <b>K1</b>: short press switches between the status and the last readouts (or closes the
+  readout screen), holding it for 3 s sends the last card to MeOS again.</p>
+
+  <h3>Status meanings</h3>
+  <dl>
+    <dt>Station: ready</dt><dd>Station found and configured, waiting for cards.</dd>
+    <dt>Station: error – station in use</dt><dd>Someone is connected to port 10001.</dd>
+    <dt>Station: error – does not answer</dt><dd>Station unplugged, off, or not at 38400 baud / extended protocol.</dd>
+    <dt>MeOS: connecting / error</dt><dd>MeOS not running, TCP input not started, wrong address/port,
+      or a firewall in the way. The Pi retries every 5 s.</dd>
+    <dt>Sent: …</dt><dd>Waiting in the queue (count shown as <i>queue</i>).</dd>
+  </dl>
+
+  <h3>Limits</h3>
+  <ul>
+    <li>A card with fewer than 2 punches cannot be sent – the MeOS TCP protocol does not allow it.
+      Such a card is shown with an error; enter it manually in MeOS.</li>
+    <li>SI5 cards store 12-hour times. The Pi picks the morning or afternoon variant that is not
+      in the future, so the Pi clock must be right (it syncs over the internet automatically).</li>
+    <li>MeOS reads a card in one network read; a card with more than ~170 punches may arrive
+      incomplete over a slow link.</li>
+    <li><b>Resend</b> sends a record again. MeOS recognises a card that was already read.</li>
+  </ul>
+
+  <h3>Backup and API</h3>
+  <p>Every readout (with all punches) is appended to <code>/var/lib/pibridge-si/readouts.jsonl</code>
+  on the Pi, even when MeOS is not connected. Settings are kept in
+  <code>/var/lib/pibridge-si/config.json</code>. The page uses <code>GET /api/status</code>,
+  <code>POST /api/config</code> and <code>POST /api/resend</code>; logs:
+  <code>journalctl -u si-bridge -f</code>.</p>
+  <p>Testing without MeOS: run <code>python3 mac/meos_tcp_mock.py 10000</code> on a computer
+  and enter its address here – it prints every record it receives.</p>
+</details>
+
+<script>
+const token = new URLSearchParams(location.search).get("token") || "";
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+$("printer").href = `${location.protocol}//${location.hostname}:8080/` + (token ? `?token=${encodeURIComponent(token)}` : "");
+$("displaylink").href = "/display" + (token ? `?token=${encodeURIComponent(token)}` : "");
+
+async function api(path, opts = {}) {
+  opts.headers = { ...(opts.headers || {}), ...(token ? { Authorization: "Bearer " + token } : {}) };
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+function flash(text) { $("msg").textContent = text; setTimeout(() => $("msg").textContent = "", 3000); }
+
+let formLoaded = false;
+function render(s) {
+  const c = s.config;
+  if (!formLoaded) {
+    $("host").value = c.host; $("port").value = c.port; $("units").value = c.units_per_second;
+    $("enabled").checked = c.enabled; $("rental").value = c.rental_cards || ""; formLoaded = true;
+  }
+  const st = s.station;
+  const sCls = { ready: st.warning || st.ready < st.count ? "warn" : "ok", error: "err", connecting: "warn",
+                 starting: "warn", listening: "warn" }[st.state] || "";
+  $("sdot").className = "dot " + sCls;
+  const line = x => x.state === "ready" && x.code !== undefined
+    ? `${esc(x.device)} · ready · code ${esc(x.code)} · ${esc(x.mode)} · serial ${esc(x.serial)} · fw ${esc(x.firmware)}`
+    : `${esc(x.device)} · ${esc(x.state)}${x.mode ? " · " + esc(x.mode) : ""}${x.error ? " · " + esc(x.error) : ""}`;
+  const sts = s.stations || [];
+  $("station").innerHTML = (sts.length
+      ? sts.map(x => `<div>${line(x)}${x.warning ? `<div class="warn-text">${esc(x.warning)}</div>` : ""}</div>`).join("")
+      : `<div>${esc(st.state)}${st.error ? " · " + esc(st.error) : ""} · ${esc(s.device)}</div>`) +
+    (s.duplicates ? `<div>radio duplicates dropped: ${s.duplicates}</div>` : "");
+
+  const a = s.announce;
+  const colors = { ok: "#1a7f1a", place: "#d9a400", disq: "#aa1111", rental: "#e02020", unknown: "#6e28a0", text: "#2a3550" };
+  $("anncur").style.background = a ? colors[a.type] : "";
+  $("anncur").style.color = a ? (a.type === "place" ? "#000" : "#fff") : "";
+  $("anncur").textContent = a
+    ? [a.headline, a.card, a.name, a.text || a.subline, `${Math.ceil(a.remaining)} s`].filter(Boolean).join(" · ")
+    : "no announcement";
+  const snd = s.sound || {};
+  $("sound").textContent = snd.enabled ? `sound: ${snd.device}${snd.error ? " · error: " + snd.error : ""}` : "sound: off (SOUND=0)";
+  $("sound").className = snd.error ? "warn-text" : "meta";
+
+  const l = s.link;
+  const lCls = { connected: "ok", connecting: "warn", error: "err", "no target": "warn" }[l.state] || "";
+  $("ldot").className = "dot " + lCls;
+  $("link").textContent = [l.state, l.target, l.since && "since " + l.since, l.error, `queue ${s.pending}`]
+    .filter(Boolean).join(" · ");
+
+  $("history").innerHTML = s.history.map(h => h.type === "punch"
+    ? `<tr><td>${esc(h.read_at)}</td><td>${esc(h.card)}</td><td>punch ${esc(h.code)}</td><td></td><td>${esc(h.time)}</td><td></td>
+        <td>${h.sent ? "✓" : "…"}</td><td><button data-id="${h.id}">Resend</button></td></tr>`
+    : `<tr><td>${esc(h.read_at)}</td><td>${esc(h.card)}</td><td>${esc(h.kind)}${h.rental ? ' <span class="rental">rental</span>' : ""}</td><td>${esc(h.punches)}</td>
+        <td>${esc(h.start)}</td><td>${esc(h.finish)}</td>` +
+      (h.error ? `<td colspan="2" class="err-cell">${esc(h.error)}</td></tr>`
+               : `<td>${h.sent ? "✓" : "…"}</td><td><button data-id="${h.id}">Resend</button></td></tr>`)
+  ).join("");
+}
+
+async function poll() {
+  try { render(await api("/api/status")); } catch (e) { $("link").textContent = "error: " + e.message; }
+}
+
+$("form").onsubmit = async ev => {
+  ev.preventDefault();
+  try {
+    await api("/api/config", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ host: $("host").value, port: +$("port").value,
+                             units_per_second: +$("units").value, enabled: $("enabled").checked,
+                             rental_cards: $("rental").value }) });
+    formLoaded = false; flash("saved"); poll();
+  } catch (e) { flash("error: " + e.message); }
+};
+$("history").onclick = async ev => {
+  const id = ev.target.dataset.id;
+  if (!id) return;
+  try { await api("/api/resend", { method: "POST", headers: { "Content-Type": "application/json" },
+                                   body: JSON.stringify({ id: +id }) }); poll(); }
+  catch (e) { flash("error: " + e.message); }
+};
+
+$("annbtns").onclick = async ev => {
+  const type = ev.target.dataset.type;
+  if (!type) return;
+  const body = { type, sound: $("a_sound").checked };
+  if ($("a_card").value) body.card = +$("a_card").value;
+  if ($("a_name").value) body.name = $("a_name").value;
+  if ($("a_text").value) body.text = $("a_text").value;
+  if (type === "place") body.place = +$("a_place").value;
+  try { await api("/api/announce", { method: "POST", headers: { "Content-Type": "application/json" },
+                                     body: JSON.stringify(body) }); poll(); }
+  catch (e) { flash("error: " + e.message); }
+};
+$("aclear").onclick = async () => { await api("/api/announce/clear", { method: "POST" }).catch(() => {}); poll(); };
+
+poll(); setInterval(poll, 2000);
+</script>
+</body>
+</html>

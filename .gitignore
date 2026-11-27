@@ -1,0 +1,44 @@
+# --- secrets: never commit ------------------------------------------------------
+# WireGuard configs / keys, local notes with keys (e.g. a dump of /etc/wireguard/wg0.conf)
+konfigy
+*.conf.local
+wg*.conf
+*.key
+*.pem
+# runtime config with tokens (the template tm88.env.example is tracked)
+*.env
+!*.env.example
+.env*
+
+# --- build output ---------------------------------------------------------------
+esp32/build/
+esp32s3/build/
+pibridge/esp32/build/
+pibridge/esp32s3/build/
+*.bin
+*.elf
+*.map
+
+# --- Python ---------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# --- local dev / runtime state (mac/dev.sh, local si_bridge runs) ---------------
+spool/
+si-state/
+pibridge/spool/
+pibridge/si-state/
+readouts.jsonl
+
+# --- archives and exported bundles ------------------------------------------------
+*.zip
+Claude outputs/
+
+# --- editors / OS -----------------------------------------------------------------
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*~

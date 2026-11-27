@@ -1,0 +1,11 @@
+%YAML 1.1
+---
+# SportIdent BSM7/BSM8-USB station exposed as raw TCP on port 10001.
+# The station must be in high-speed mode (38400 baud, default for USB stations).
+# kickolduser: a new connection (e.g. after the Mac woke up) drops a stale one.
+connection: &sportident
+  accepter: tcp,10001
+  connector: serialdev,/dev/sportident,38400n81,local
+  enable: on
+  options:
+    kickolduser: true

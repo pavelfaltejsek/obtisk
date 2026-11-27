@@ -1,0 +1,23 @@
+[Unit]
+Description=SportIdent -> MeOS TCP input bridge + announcements (UI on :8081)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pibridge
+Group=pibridge
+SupplementaryGroups=dialout audio
+EnvironmentFile=-/etc/pibridge/si.env
+ExecStart=/usr/bin/python3 /opt/pibridge/si_bridge.py
+StateDirectory=pibridge-si
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# UUCP lock files shared with ser2net
+ReadWritePaths=/run/lock
+
+[Install]
+WantedBy=multi-user.target
