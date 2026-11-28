@@ -1,5 +1,10 @@
 #include "pull.h"
 
+// All HTTP (long poll, job download, ack) runs in pull_task over ONE kept-alive connection:
+// mbedtls in this core allocates from internal RAM only, and next to WireGuard a second TLS
+// session (an ack while the long poll is open) fails to connect ("-1 connection refused").
+// print_task only writes bytes to the printer and hands the result back through ackq.
+
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
 #include <Preferences.h>
@@ -27,16 +32,20 @@ static constexpr uint32_t AUTH_RETRY_MS = 60000;
 extern const uint8_t crt_bundle_start[] asm("_binary_x509_crt_bundle_start");
 extern const uint8_t crt_bundle_end[] asm("_binary_x509_crt_bundle_end");
 
+// one print job on its way: pull_task fetches the bytes -> print_task prints -> pull_task acks
 struct PrintJob {
   String id;
-  String b64;          // inline data, empty = download /jobs/{id}/data
-  size_t bytes = 0;    // 0 = unknown
-  String sha256;
+  uint8_t* data = nullptr;  // PSRAM, owned by the job until print_task frees it
+  size_t len = 0;
   uint8_t copies = 1;
+  const char* status = "";  // ack: printed | failed | rejected
+  String err;
+  uint8_t ack_tries = 0;
 };
 
 static SemaphoreHandle_t mtx;          // st, display, in_progress, printed
-static QueueHandle_t jobq;             // PrintJob*
+static QueueHandle_t jobq;             // PrintJob* to print_task
+static QueueHandle_t ackq;             // PrintJob* back to pull_task (printed / failed)
 static TaskHandle_t pull_handle;
 
 static struct {
@@ -48,6 +57,7 @@ static struct {
   uint64_t cursor = 0;
   uint32_t pulls = 0, events = 0, printed = 0, failed = 0;
   uint32_t acks = 0, ack_failed = 0;   // acks the server answered 2xx / gave up on
+  uint32_t acks_pending = 0;           // copy of acks_pending.size() for the status
   String last_job;
   String last_ack;                     // "<id> <status> -> HTTP <code> <reply>" of the last ack attempt
   String printer = "none";             // last printer state sent to the server
@@ -161,8 +171,8 @@ static int post_json(Conn& conn, const String& url, const String& token, const S
   return code;
 }
 
-// --- print worker --------------------------------------------------------------
-static Conn job_conn;
+// --- job data --------------------------------------------------------------------
+static Conn conn;                      // the one connection, used by pull_task only
 
 static String hex(const uint8_t* d, size_t n) {
   static const char* H = "0123456789abcdef";
@@ -175,9 +185,10 @@ static String hex(const uint8_t* d, size_t n) {
   return s;
 }
 
+// GET /jobs/{id}/data into PSRAM; nullptr + err on failure
 static uint8_t* download(const Config& c, const String& id, size_t& len, String& err) {
   HTTPClient http;
-  if (!begin(http, job_conn, c.pull_url + "/jobs/" + id + "/data", c.pull_token, 20000, c.pull_insecure)) {
+  if (!begin(http, conn, c.pull_url + "/jobs/" + id + "/data", c.pull_token, 20000, c.pull_insecure)) {
     err = "download: bad url";
     return nullptr;
   }
@@ -185,14 +196,14 @@ static uint8_t* download(const Config& c, const String& id, size_t& len, String&
   if (code != 200) {
     err = "download: " + (code > 0 ? "HTTP " + String(code) : HTTPClient::errorToString(code));
     http.end();
-    job_conn.stop();
+    conn.stop();
     return nullptr;
   }
   int size = http.getSize();
   if (size == 0 || size > (int)MAX_JOB_BYTES) {
     err = size ? "download: job too big" : "download: empty";
     http.end();
-    job_conn.stop();
+    conn.stop();
     return nullptr;
   }
   size_t cap = size > 0 ? size : 64 * 1024;
@@ -225,140 +236,164 @@ static uint8_t* download(const Config& c, const String& id, size_t& len, String&
   else if (size > 0 && len != (size_t)size) err = "download: " + String(len) + " of " + String(size) + " bytes";
   if (!err.isEmpty()) {
     free(buf);
-    job_conn.stop();
+    conn.stop();
     return nullptr;
   }
   return buf;
 }
 
-// -> "printed" | "failed" | "rejected"
-static const char* print_one(const Config& c, const PrintJob& j, String& err) {
-  xSemaphoreTake(mtx, portMAX_DELAY);
-  bool done = contains(printed, j.id);
-  xSemaphoreGive(mtx);
-  if (done) {
-    log_i("pull: job %s already printed - ack only", j.id.c_str());
-    return "printed";
-  }
-  uint8_t* buf = nullptr;
-  size_t len = 0;
-  if (!j.b64.isEmpty()) {
+// bytes for a print event (inline base64 or download), checked against bytes / sha256.
+// "" = j->data ready for print_task, else the ack status (failed / rejected) with j->err set
+static const char* fetch_job(const Config& c, JsonObjectConst p, PrintJob* j) {
+  String b64 = p["data_b64"] | "";
+  size_t bytes = p["bytes"] | 0;
+  String sha = p["sha256"] | "";
+  if (!b64.isEmpty()) {
     size_t need = 0;
-    mbedtls_base64_decode(nullptr, 0, &need, (const uint8_t*)j.b64.c_str(), j.b64.length());
-    buf = (uint8_t*)ps_malloc(need ? need : 1);
-    if (!buf) {
-      err = "out of memory";
+    mbedtls_base64_decode(nullptr, 0, &need, (const uint8_t*)b64.c_str(), b64.length());
+    j->data = (uint8_t*)ps_malloc(need ? need : 1);
+    if (!j->data) {
+      j->err = "out of memory";
       return "failed";
     }
-    if (mbedtls_base64_decode(buf, need, &len, (const uint8_t*)j.b64.c_str(), j.b64.length()) != 0) {
-      free(buf);
-      err = "bad base64";
+    if (mbedtls_base64_decode(j->data, need, &j->len, (const uint8_t*)b64.c_str(), b64.length()) != 0) {
+      j->err = "bad base64";
       return "rejected";
     }
   } else {
-    buf = download(c, j.id, len, err);
-    if (!buf) return "failed";
+    j->data = download(c, j->id, j->len, j->err);
+    if (!j->data) return "failed";
   }
-  const char* result = "printed";
-  if (!len) {
-    err = "empty job";
-    result = "rejected";
-  } else if (j.bytes && j.bytes != len) {
-    err = "download: " + String(len) + " of " + String(j.bytes) + " bytes";
-    result = "failed";
-  } else if (!j.sha256.isEmpty()) {
+  if (!j->len) {
+    j->err = "empty job";
+    return "rejected";
+  }
+  if (bytes && bytes != j->len) {
+    j->err = "download: " + String(j->len) + " of " + String(bytes) + " bytes";
+    return "failed";
+  }
+  if (!sha.isEmpty()) {
     uint8_t sum[32];
-    mbedtls_sha256(buf, len, sum, 0);
-    if (!j.sha256.equalsIgnoreCase(hex(sum, 32))) {
-      err = "download: sha256 mismatch";
-      result = "failed";
+    mbedtls_sha256(j->data, j->len, sum, 0);
+    if (!sha.equalsIgnoreCase(hex(sum, 32))) {
+      j->err = "download: sha256 mismatch";
+      return "failed";
     }
   }
-  for (int i = 0; !strcmp(result, "printed") && i < j.copies; i++)
-    if (!printer_print_job(buf, len, err)) result = "failed";
-  free(buf);
-  if (!strcmp(result, "printed")) {
-    xSemaphoreTake(mtx, portMAX_DELAY);
-    printed.push_back(j.id);
-    while (printed.size() > PRINTED_KEEP) printed.pop_front();
-    xSemaphoreGive(mtx);
-    save_printed();
-    log_i("pull: job %s printed, %u bytes x%u", j.id.c_str(), (unsigned)len, j.copies);
-  } else {
-    log_w("pull: job %s %s: %s", j.id.c_str(), result, err.c_str());
-  }
-  return result;
+  return "";
 }
 
-static void ack(const Config& c, const String& id, const char* status, const String& err) {
-  JsonDocument d;
-  d["status"] = status;
-  d["device"] = c.device_id;
-  if (!err.isEmpty()) d["error"] = err;
-  d["printer"] = printer_state();
-  String body, reply;
-  serializeJson(d, body);
-  auto note = [&](int code, bool ok) {  // visible in /api/status pull.last_ack (no serial needed)
-    String r = reply.substring(0, 120);
-    r.replace("\n", " ");
-    xSemaphoreTake(mtx, portMAX_DELAY);
-    st.last_ack = id + " " + status + " -> " + (code > 0 ? "HTTP " + String(code) : String(code)) + " " + r;
-    if (ok) st.acks++;
-    else st.ack_failed++;
-    xSemaphoreGive(mtx);
-  };
-  for (int attempt = 0; attempt < 5; attempt++) {
-    int code = post_json(job_conn, c.pull_url + "/jobs/" + id + "/ack", c.pull_token, body, 15000,
-                         c.pull_insecure, reply);
-    if (code >= 200 && code < 300) {   // spec: 200 {"ok":true}, also for unknown / finished jobs
-      note(code, true);
-      log_i("pull: ack %s %s -> %d", id.c_str(), status, code);
-      return;
-    }
-    if (code >= 400 && code < 500 && code != 408 && code != 429) {
-      // the server refuses this ack (bad path / body / token): retrying will not help
-      note(code, false);
-      log_e("pull: ack %s refused: %d %s", id.c_str(), code, reply.c_str());
-      return;
-    }
-    log_w("pull: ack %s failed (%d/5): %d %s", id.c_str(), attempt + 1, code, reply.c_str());
-    if (attempt == 4) note(code, false);
-    else delay(1000UL << attempt);
-  }
-  log_e("pull: ack %s gave up - the server offers the job again after its lease", id.c_str());
-}
-
+// --- print worker (no network here) -----------------------------------------------
 static void print_task(void*) {
-  String conn_key;                     // url + token the open job_conn was made for
   for (;;) {
     PrintJob* j = nullptr;
     if (xQueueReceive(jobq, &j, portMAX_DELAY) != pdTRUE || !j) continue;
-    Config c = config_get();
-    String key = c.pull_url + "\n" + c.pull_token + (c.pull_insecure ? "\n1" : "\n0");
-    if (key != conn_key) {             // another server: no keep-alive reuse
-      job_conn.stop();
-      conn_key = key;
-    }
-    String err;
-    const char* status = print_one(c, *j, err);
-    xSemaphoreTake(mtx, portMAX_DELAY);
-    for (auto it = in_progress.begin(); it != in_progress.end(); ++it)
-      if (*it == j->id) {
-        in_progress.erase(it);
+    j->status = "printed";
+    for (int i = 0; i < j->copies; i++)
+      if (!printer_print_job(j->data, j->len, j->err)) {
+        j->status = "failed";
         break;
       }
+    free(j->data);
+    j->data = nullptr;
+    bool ok = !strcmp(j->status, "printed");
+    xSemaphoreTake(mtx, portMAX_DELAY);
+    if (ok) {
+      printed.push_back(j->id);
+      while (printed.size() > PRINTED_KEEP) printed.pop_front();
+    }
     st.last_job = j->id;
-    if (!strcmp(status, "printed")) st.printed++;
+    if (ok) st.printed++;
     else st.failed++;
     xSemaphoreGive(mtx);
-    if (!c.pull_url.isEmpty() && c.pull_enabled) ack(c, j->id, status, err);
-    delete j;
+    if (ok) {
+      save_printed();
+      log_i("pull: job %s printed, %u bytes x%u", j->id.c_str(), (unsigned)j->len, j->copies);
+    } else {
+      log_w("pull: job %s failed: %s", j->id.c_str(), j->err.c_str());
+    }
+    xQueueSend(ackq, &j, portMAX_DELAY);   // pull_task acks it and removes it from in_progress
   }
 }
 
-// --- long poll -----------------------------------------------------------------
-static Conn poll_conn;
+// --- ack (pull_task) ------------------------------------------------------------------
+static std::deque<PrintJob*> acks_pending;   // pull_task only
 
+static void note_ack(const PrintJob* j, int code, const String& reply, bool ok) {
+  String r = reply.substring(0, 120);
+  r.replace("\n", " ");
+  xSemaphoreTake(mtx, portMAX_DELAY);       // visible in /api/status pull.last_ack (no serial needed)
+  st.last_ack = j->id + " " + j->status + " -> " + (code > 0 ? "HTTP " + String(code) : String(code)) + " " + r;
+  if (ok) st.acks++;
+  else st.ack_failed++;
+  xSemaphoreGive(mtx);
+}
+
+// one attempt; true = done with this job (acked, or refused for good)
+static bool send_ack(const Config& c, PrintJob* j) {
+  JsonDocument d;
+  d["status"] = j->status;
+  d["device"] = c.device_id;
+  if (!j->err.isEmpty()) d["error"] = j->err;
+  d["printer"] = printer_state();
+  String body, reply;
+  serializeJson(d, body);
+  int code = post_json(conn, c.pull_url + "/jobs/" + j->id + "/ack", c.pull_token, body, 15000,
+                       c.pull_insecure, reply);
+  if (code >= 200 && code < 300) {           // spec: 200 {"ok":true}, also for unknown / finished jobs
+    note_ack(j, code, reply, true);
+    log_i("pull: ack %s %s -> %d", j->id.c_str(), j->status, code);
+    return true;
+  }
+  if (code >= 400 && code < 500 && code != 408 && code != 429) {
+    note_ack(j, code, reply, false);         // the server refuses it (path / body / token): no retry
+    log_e("pull: ack %s refused: %d %s", j->id.c_str(), code, reply.c_str());
+    return true;
+  }
+  log_w("pull: ack %s failed (%u/6): %d %s", j->id.c_str(), j->ack_tries + 1, code, reply.c_str());
+  if (++j->ack_tries >= 6) {
+    note_ack(j, code, reply, false);
+    log_e("pull: ack %s gave up - the server offers the job again after its lease", j->id.c_str());
+    return true;
+  }
+  return false;
+}
+
+static void forget_job(PrintJob* j) {
+  xSemaphoreTake(mtx, portMAX_DELAY);
+  for (auto it = in_progress.begin(); it != in_progress.end(); ++it)
+    if (*it == j->id) {
+      in_progress.erase(it);
+      break;
+    }
+  xSemaphoreGive(mtx);
+  free(j->data);
+  delete j;
+}
+
+// move finished jobs from print_task over and send what is pending; false = network trouble
+static bool flush_acks(const Config& c) {
+  PrintJob* j = nullptr;
+  while (xQueueReceive(ackq, &j, 0) == pdTRUE)
+    if (j) acks_pending.push_back(j);
+  while (!acks_pending.empty()) {
+    j = acks_pending.front();
+    if (!send_ack(c, j)) {                   // try again on the next round (after backoff)
+      xSemaphoreTake(mtx, portMAX_DELAY);
+      st.acks_pending = acks_pending.size();
+      xSemaphoreGive(mtx);
+      return false;
+    }
+    acks_pending.pop_front();
+    forget_job(j);
+  }
+  xSemaphoreTake(mtx, portMAX_DELAY);
+  st.acks_pending = 0;
+  xSemaphoreGive(mtx);
+  return true;
+}
+
+// --- long poll -----------------------------------------------------------------
 static void handle_event(const Config& c, JsonObjectConst ev, int64_t server_ms) {
   String kind = ev["kind"] | "";
   String id = ev["id"] | "";
@@ -372,25 +407,38 @@ static void handle_event(const Config& c, JsonObjectConst ev, int64_t server_ms)
   } else if (kind == "clear") {
     notice_clear();
   } else if (kind == "print" && c.pull_print) {
-    JsonObjectConst p = ev["print"];
+    if (id.isEmpty()) return;
     xSemaphoreTake(mtx, portMAX_DELAY);
     bool busy = contains(in_progress, id);   // re-offered (lease expired) while still queued here
+    bool done = contains(printed, id);
+    if (!busy) in_progress.push_back(id);
     xSemaphoreGive(mtx);
-    if (busy || id.isEmpty()) return;
+    if (busy) return;
     PrintJob* j = new PrintJob();
     j->id = id;
-    j->b64 = p["data_b64"] | "";
-    j->bytes = p["bytes"] | 0;
-    j->sha256 = p["sha256"] | "";
-    j->copies = constrain(p["copies"] | 1, 1, 20);
-    if (xQueueSend(jobq, &j, 0) != pdTRUE) {  // full: the server offers it again after the lease
-      log_w("pull: print queue full, job %s left for later", id.c_str());
-      delete j;
+    j->copies = constrain(ev["print"]["copies"] | 1, 1, 20);
+    if (done) {                              // printed before (lost ack / reboot): ack only
+      log_i("pull: job %s already printed - ack only", id.c_str());
+      j->status = "printed";
+      acks_pending.push_back(j);
       return;
     }
-    xSemaphoreTake(mtx, portMAX_DELAY);
-    in_progress.push_back(id);
-    xSemaphoreGive(mtx);
+    const char* fail = fetch_job(c, ev["print"], j);
+    if (*fail) {
+      log_w("pull: job %s %s: %s", id.c_str(), fail, j->err.c_str());
+      j->status = fail;
+      xSemaphoreTake(mtx, portMAX_DELAY);
+      st.failed++;
+      st.last_job = id;
+      xSemaphoreGive(mtx);
+      acks_pending.push_back(j);
+      return;
+    }
+    if (xQueueSend(jobq, &j, 0) != pdTRUE) {  // full: the server offers it again after the lease
+      log_w("pull: print queue full, job %s left for later", id.c_str());
+      j->status = "";
+      forget_job(j);
+    }
   }
   // noop / unknown kind: nothing
 }
@@ -422,8 +470,9 @@ static uint32_t pull_once(const Config& c, uint8_t& failures) {
   String body, reply;
   serializeJson(req, body);
 
-  uint32_t wait_s = c.pull_wait;
-  int code = post_json(poll_conn, c.pull_url + "/pull?wait=" + String(wait_s), c.pull_token, body,
+  // a job is printing: short polls, so its ack goes out right after it is on paper
+  uint32_t wait_s = queued ? 1 : c.pull_wait;
+  int code = post_json(conn, c.pull_url + "/pull?wait=" + String(wait_s), c.pull_token, body,
                        (wait_s + 10) * 1000, c.pull_insecure, reply);
   if (code == 401) {
     set_state("auth error", "401 - check the pull token");
@@ -490,7 +539,7 @@ static void pull_task(void*) {
       Config n = config_get();
       if (n.pull_url != c.pull_url || n.pull_token != c.pull_token || n.pull_enabled != c.pull_enabled ||
           n.pull_insecure != c.pull_insecure) {
-        poll_conn.stop();              // job_conn belongs to print_task: it drops it itself
+        conn.stop();
         failures = 0;
         xSemaphoreTake(mtx, portMAX_DELAY);
         st.cursor = 0;                 // another server: fresh start
@@ -502,18 +551,22 @@ static void pull_task(void*) {
     }
     uint32_t wait_ms;
     if (c.pull_url.isEmpty() || !c.pull_enabled) {
-      poll_conn.stop();
+      conn.stop();
       set_state("off");
       wait_ms = 2000;
     } else if (!net_connected()) {
-      poll_conn.stop();
+      conn.stop();
       set_state("no wifi");
       wait_ms = 1000;
+    } else if (!flush_acks(c)) {       // acks first: the server waits for them (lease)
+      wait_ms = BACKOFF_MS[min<size_t>(failures, sizeof BACKOFF_MS / sizeof BACKOFF_MS[0] - 1)];
+      failures = min<uint8_t>(failures + 1, 100);
     } else {
       wait_ms = pull_once(c, failures);
     }
     uint32_t start = millis();
-    while (millis() - start < wait_ms && gen == g_cfg_gen) delay(min<uint32_t>(wait_ms, 250));
+    while (millis() - start < wait_ms && gen == g_cfg_gen && !uxQueueMessagesWaiting(ackq))
+      delay(min<uint32_t>(wait_ms, 100));
   }
 }
 
@@ -521,6 +574,7 @@ static void pull_task(void*) {
 void pull_begin() {
   mtx = xSemaphoreCreateMutex();
   jobq = xQueueCreate(32, sizeof(PrintJob*));
+  ackq = xQueueCreate(32, sizeof(PrintJob*));
   load_printed();
   xTaskCreate(pull_task, "pull", 12288, nullptr, 3, &pull_handle);
   xTaskCreate(print_task, "pullprint", 10240, nullptr, 3, nullptr);
@@ -537,6 +591,7 @@ void pull_json(JsonObject o) {
   o["pulls"] = st.pulls;
   o["events"] = st.events;
   o["queue"] = in_progress.size();
+  o["acks_pending"] = st.acks_pending;
   o["printed"] = st.printed;
   o["failed"] = st.failed;
   o["last_job"] = st.last_job;

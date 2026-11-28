@@ -214,7 +214,9 @@ POST /jobs/{id}/ack
 | `rejected` | job is invalid (too big, bad base64) | job done with error, do not re-offer |
 
 Ack answer `200 {"ok":true}`; ack for an unknown or already finished job also `200` (idempotent).
-The device retries the ack up to 5× (1, 2, 4, 8, 16 s); the next `/pull` is not blocked by a pending ack.
+The device sends pending acks before its next `/pull` on the same connection (while a job is printing it
+polls with `wait=1`, so the ack follows the print within ~1–2 s) and tries each ack up to 6× with backoff.
+Only a `2xx` answer counts as acked; a `4xx` is logged on the device and not retried.
 
 ### 5.3 Exactly-once printing (as far as possible)
 
@@ -308,7 +310,8 @@ loop:
   sleep r.next_poll_ms
 ```
 
-- print worker (own task): dedupe by id → print → `POST /jobs/{id}/ack` (5 retries).
+- print worker (own task): only writes the bytes to the printer. Download and `POST /jobs/{id}/ack` run in
+  the poll task over the same connection (ESP32: one TLS session – a second one does not fit in internal RAM).
 - ESP32-S3 config (web UI → Announcement → *Pull server*, or `POST /api/config`): `pull_url`,
   `pull_token`, `pull_wait` (25), `pull_enabled`, `pull_print` (take print jobs), `pull_insecure`. Jobs ≤ 16 KB inline, bigger ones
   downloaded into PSRAM (sha256 checked), printed ids kept in NVS.

@@ -73,7 +73,9 @@ printed / failed jobs.
   bundle built into the core. Errors back off 1 → 30 s (±20 %), `401` waits 60 s.
 - Print jobs come inline (base64, ≤ 16 kB) or are downloaded from `/jobs/{id}/data` (≤ 4 MB, PSRAM),
   checked against `bytes` / `sha256`, printed like a 9100 job (plain text → PC852 + cut) and acked
-  (`printed` / `failed` / `rejected`, 5 retries). The ids of the last 32 printed jobs are kept in NVS,
+  (`printed` / `failed` / `rejected`, up to 6 tries, sent before the next poll; status `pull.last_ack`
+  shows the server's answer). Poll, download and ack share one connection – one TLS session only, a second
+  one does not fit in internal RAM next to WireGuard. The ids of the last 32 printed jobs are kept in NVS,
   so a job re-offered after a reboot or a lost ack is only acked, not printed twice.
 - A late announcement (server `created` vs. `server_time`) gets the rest of its screen time and no
   sound after 5 s; one older than its `seconds` only goes to the history.
