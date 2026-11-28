@@ -412,7 +412,8 @@ async function refresh() {
   const pl = s.pull || {state: 'off'};
   dot('d-pull', pl.state === 'off' ? '' : pl.state === 'online' ? 'ok' : pl.state === 'no wifi' ? 'warn' : 'err');
   $('s-pull').textContent = pl.state === 'off' ? 'off' : pl.state + (pl.error ? ' - ' + pl.error : '') +
-    ` · ${pl.events} events · printed ${pl.printed}` + (pl.failed ? ` · failed ${pl.failed}` : '') + (pl.queue ? ` · queue ${pl.queue}` : '');
+    ` · ${pl.events} events · printed ${pl.printed}` + (pl.failed ? ` · failed ${pl.failed}` : '') + (pl.queue ? ` · queue ${pl.queue}` : '') +
+    (pl.ack_failed ? ` · ACK FAILED ${pl.ack_failed}: ${pl.last_ack}` : '');
   $('hist').innerHTML = '';
   for (const e of s.history) {
     const tr = document.createElement('tr');

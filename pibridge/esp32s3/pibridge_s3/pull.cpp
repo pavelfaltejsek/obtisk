@@ -47,7 +47,9 @@ static struct {
   uint32_t last_ok_ms = 0;
   uint64_t cursor = 0;
   uint32_t pulls = 0, events = 0, printed = 0, failed = 0;
+  uint32_t acks = 0, ack_failed = 0;   // acks the server answered 2xx / gave up on
   String last_job;
+  String last_ack;                     // "<id> <status> -> HTTP <code> <reply>" of the last ack attempt
   String printer = "none";             // last printer state sent to the server
 } st;
 
@@ -296,12 +298,32 @@ static void ack(const Config& c, const String& id, const char* status, const Str
   d["printer"] = printer_state();
   String body, reply;
   serializeJson(d, body);
+  auto note = [&](int code, bool ok) {  // visible in /api/status pull.last_ack (no serial needed)
+    String r = reply.substring(0, 120);
+    r.replace("\n", " ");
+    xSemaphoreTake(mtx, portMAX_DELAY);
+    st.last_ack = id + " " + status + " -> " + (code > 0 ? "HTTP " + String(code) : String(code)) + " " + r;
+    if (ok) st.acks++;
+    else st.ack_failed++;
+    xSemaphoreGive(mtx);
+  };
   for (int attempt = 0; attempt < 5; attempt++) {
     int code = post_json(job_conn, c.pull_url + "/jobs/" + id + "/ack", c.pull_token, body, 15000,
                          c.pull_insecure, reply);
-    if (code > 0 && code < 500 && code != 429) return;
+    if (code >= 200 && code < 300) {   // spec: 200 {"ok":true}, also for unknown / finished jobs
+      note(code, true);
+      log_i("pull: ack %s %s -> %d", id.c_str(), status, code);
+      return;
+    }
+    if (code >= 400 && code < 500 && code != 408 && code != 429) {
+      // the server refuses this ack (bad path / body / token): retrying will not help
+      note(code, false);
+      log_e("pull: ack %s refused: %d %s", id.c_str(), code, reply.c_str());
+      return;
+    }
     log_w("pull: ack %s failed (%d/5): %d %s", id.c_str(), attempt + 1, code, reply.c_str());
-    delay(1000UL << attempt);
+    if (attempt == 4) note(code, false);
+    else delay(1000UL << attempt);
   }
   log_e("pull: ack %s gave up - the server offers the job again after its lease", id.c_str());
 }
@@ -518,6 +540,9 @@ void pull_json(JsonObject o) {
   o["printed"] = st.printed;
   o["failed"] = st.failed;
   o["last_job"] = st.last_job;
+  o["acks"] = st.acks;
+  o["ack_failed"] = st.ack_failed;
+  if (!st.last_ack.isEmpty()) o["last_ack"] = st.last_ack;
   o["display_from_server"] = has_display;
   xSemaphoreGive(mtx);
 }
