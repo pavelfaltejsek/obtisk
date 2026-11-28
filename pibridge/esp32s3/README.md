@@ -62,6 +62,26 @@ On an iPad (iOS 12+ tested syntax-wise): Safari → `http://<device>.local/displ
 Screen* gives a full-screen app named after `device_id` with its own icon (`tools/mkicon.py`). Set
 Auto-Lock to *Never* (iOS 12 web apps cannot keep the screen on); tap *zapnout zvuk* once after start.
 
+### Passive mode (pull server)
+
+Web UI → Announcement → *Pull server*: URL (e.g. `https://server/api/obtisk/v1`), Bearer token, long-poll
+time (default 25 s), *print jobs* (off = announcements only), *skip TLS check* (self-signed test servers only).
+Empty URL = off. Status row *Pull server*: `off` · `no wifi` · `online` · `error` · `auth error`, events,
+printed / failed jobs.
+
+- One long poll `POST <url>/pull` on a kept-alive connection; HTTPS is checked against the root CA
+  bundle built into the core. Errors back off 1 → 30 s (±20 %), `401` waits 60 s.
+- Print jobs come inline (base64, ≤ 16 kB) or are downloaded from `/jobs/{id}/data` (≤ 4 MB, PSRAM),
+  checked against `bytes` / `sha256`, printed like a 9100 job (plain text → PC852 + cut) and acked
+  (`printed` / `failed` / `rejected`, 5 retries). The ids of the last 32 printed jobs are kept in NVS,
+  so a job re-offered after a reboot or a lost ack is only acked, not printed twice.
+- A late announcement (server `created` vs. `server_time`) gets the rest of its screen time and no
+  sound after 5 s; one older than its `seconds` only goes to the history.
+- `/display` shows the server's `display.recent` list (last 6) when it sends one, otherwise the unit's own.
+- Test against the mock: `python3 pibridge/mac/mock_pull_server.py` (port 8091), URL
+  `http://<mac-ip>:8091/api/obtisk/v1`, then
+  `curl -d type=place -d place=7 localhost:8091/api/obtisk/v1/devices/ObTisk2/announce` (device id is case-sensitive).
+
 **Sound:** I2S amp MAX98357A (or PCM5102A DAC), web UI *Display → Sound*: output `I2S`, default pins
 BCLK GPIO4, WS/LRC GPIO5, DIN GPIO6, VIN 5 V, GND; volume 0-100. Tones are synthesised on the fly
 (`sound.cpp`, tables shared with `pi/announce.py`).
@@ -98,6 +118,18 @@ esp32s3/build.sh ota <ip> [pw]   # upload over Wi-Fi
 Shared code (SI protocol, WireGuard, event queue) is in `esp32/lib/pibridge_common/`.
 Serial console (115200): `status`, `config`, `config {json}`, `print <text>`, `reboot`.
 `tools/serlog.py <port> <seconds> [--reset] [line]` reads the log / sends one console line.
+
+## Diagnostics
+
+- `GET /api/status` → `boot` (boot counter in NVS), `reset_reason` (`power on`, `software restart` =
+  reboot / OTA, `panic (crash)`, `task watchdog`, `interrupt watchdog`, `brownout (power)`, …), `free_heap`.
+- `GET /api/coredump` → summary of the last crash from the `coredump` flash partition (the core writes it
+  on every panic): task, PC, exception cause / address, backtrace. `present: false` = no crash stored.
+- `GET /api/coredump.elf` → the full ELF core dump; decode on the Mac with the build's ELF:
+  `esp-coredump info_corefile -c obtisk2.core pibridge/esp32s3/build/pibridge_s3.ino.elf`
+  (or `xtensa-esp32s3-elf-addr2line -e <elf> <pc> <backtrace…>` for the summary addresses).
+  Decode with the ELF of the firmware that crashed – reflashing changes the addresses.
+- `POST /api/coredump/erase` clears it. All of these need the admin password when one is set.
 
 ## Not done yet
 

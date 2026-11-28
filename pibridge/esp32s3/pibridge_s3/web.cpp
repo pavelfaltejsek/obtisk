@@ -61,6 +61,7 @@ static void send_ok() {
   send_json(d);
 }
 
+// why the chip last started (status + /api/coredump): tells a crash from a power dip or a normal reboot
 static const char* reset_reason_name() {
   switch (esp_reset_reason()) {
     case ESP_RST_POWERON: return "power on";

@@ -29,7 +29,8 @@ Git repo root is the parent folder `ObTisk/` (README.md overview + .gitignore th
    meos / announce mode, WireGuard. SRR dongle without handshake = state `listening` (autosend punches only),
    radio repeats dropped. Announcement board `POST /api/announce` (`notice.cpp`, same API as the Pi) → LCD
    overlay, `/display` (`display_html.h` generated from `pi/web/display.html` by `tools/mkdisplay.sh`),
-   I2S sound (`sound.cpp`, MAX98357A, config `sound`/`snd_*`). Shared code (si_protocol, si_station + station_web + /station.js UI, punchlog ROC/MIP, WireGuard,
+   I2S sound (`sound.cpp`, MAX98357A, config `sound`/`snd_*`). Passive mode `pull.cpp` (long-poll `pull_url`, spec `../docs/pull-protocol.md`,
+   mock `mac/mock_pull_server.py`). Crash diagnostics without serial: status `reset_reason`, `GET /api/coredump(.elf)`. Shared code (si_protocol, si_station + station_web + /station.js UI, punchlog ROC/MIP, WireGuard,
    events) in
    `esp32/lib/pibridge_common/`, both build.sh pass it as `--library`. See `esp32s3/README.md`.
 

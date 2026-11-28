@@ -117,6 +117,7 @@ full-screen app named after the unit (ObTisk2) with its own icon. Set Auto-Lock 
 | `/api/announce`, `/display` | `:8081` | ✓ | – |
 | pull from a server (passive mode) | `:8081` (si.env) | ✓ | – |
 | firmware update `POST /update` | – | ✓ | ✓ |
+| crash info: `reset_reason` in status, `/api/coredump`, `/api/coredump.elf` | – | ✓ | – |
 
 ## Repository layout
 
