@@ -35,7 +35,10 @@ station speed switch, and **MeOS remote input** - MeOS polls `http://<device>/mi
 
 ## Announcements (LCD + /display + I2S sound)
 
-Same API as `pi/si_bridge.py`, so the results system talks to the Pi and the S3 the same way:
+Same API as `pi/si_bridge.py`, so the results system talks to the Pi and the S3 the same way.
+Or the other way round – **passive mode** (`pull.cpp`): with a *Pull server* URL set (web UI →
+Announcement) the unit long-polls the server for announcements and print jobs
+([../../docs/pull-protocol.md](../../docs/pull-protocol.md)).
 
 ```
 curl -d type=place -d place=7 -d card=8123456 -d name='Jan Novák' http://<device>/api/announce

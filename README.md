@@ -78,9 +78,18 @@ curl -d type=disq http://obtisk2.local/api/announce/sound    # speaker test only
 
 Answer: `{"ok": true, "announcement": {...}}`, or `400 {"ok": false, "error": "...", "types": [...]}`.
 
+### Passive mode – the unit pulls from the server
+
+When the results system cannot reach the unit (NAT, phone hotspot), the unit long-polls the server for
+announcements **and** print jobs itself: `POST <pull_url>/pull`, ack per print job, the server may also
+send the "last 6" list for `/display`. Spec for the server side: [docs/pull-protocol.md](docs/pull-protocol.md),
+reference / test server: `pibridge/mac/mock_pull_server.py`.
+ESP32-S3: web UI → Announcement → *Pull server*. Pi: `PULL_URL` / `PULL_TOKEN` in `/etc/pibridge/si.env`.
+
 ### Tablet display (`/display`)
 
 Full-screen page that mirrors the current announcement, with the clock and the unit name when idle.
+Below it the **last 6 announcements** (from the pull server if it sends them, otherwise the unit's own).
 Works on old iPads (iOS 12 / Safari 12 – the page sticks to ES2017).
 On the iPad: Safari → `http://obtisk2.local/display` → Share → **Add to Home Screen** → it becomes a
 full-screen app named after the unit (ObTisk2) with its own icon. Set Auto-Lock to *Never* and tap
@@ -106,6 +115,7 @@ full-screen app named after the unit (ObTisk2) with its own icon. Set Auto-Lock 
 | MeOS remote input `/roc`, `/mip` | – | ✓ | ✓ |
 | `/api/station/time`, `/program`, `/baud` | – | ✓ | ✓ |
 | `/api/announce`, `/display` | `:8081` | ✓ | – |
+| pull from a server (passive mode) | `:8081` (si.env) | ✓ | – |
 | firmware update `POST /update` | – | ✓ | ✓ |
 
 ## Repository layout

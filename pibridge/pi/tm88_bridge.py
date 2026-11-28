@@ -318,8 +318,15 @@ async def api_print_raw(request: web.Request) -> web.Response:
         data = await request.read()
     if not data or len(data) > MAX_JOB_BYTES:
         return web.json_response({"ok": False, "error": "bad size"}, status=400)
-    await enqueue("http-raw", data)
-    return web.json_response({"ok": True})
+    if request.query.get("normalize") in ("1", "true"):
+        data = normalize_raw(data)                     # plain text -> PC852 + feed + cut, like raw 9100
+    source = "http-raw"
+    if request.query.get("source"):
+        source = request.query["source"][:40]
+    done = await enqueue(source, data, wait=request.query.get("wait") in ("1", "true"))
+    if done:
+        await done                                     # ?wait=1: answer after it is on paper (si_bridge pull)
+    return web.json_response({"ok": True, "printed": bool(done)})
 
 
 async def api_print_test(_: web.Request) -> web.Response:

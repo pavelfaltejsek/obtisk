@@ -51,6 +51,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
   <span><span class="dot" id="d-serial"></span>SI adapter</span><span id="s-serial">-</span>
   <span><span class="dot" id="d-station"></span>SI station</span><span id="s-station">-</span>
   <span><span class="dot" id="d-uplink"></span>SI uplink</span><span id="s-uplink">-</span>
+  <span><span class="dot" id="d-pull"></span>Pull server</span><span id="s-pull">-</span>
   <span><span class="dot" id="d-wg"></span>WireGuard</span><span id="s-wg">-</span>
 </div>
 <div class="small bad" id="s-warn"></div>
@@ -85,6 +86,17 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
 curl -d type=place -d place=7 -d card=8123456 -d name='Jan Novák' http://&lt;device&gt;/api/announce
 curl -H 'Content-Type: application/json' -d '{"type":"unknown","card":2001234}' http://&lt;device&gt;/api/announce
 GET /api/announce (current + last 20)   POST /api/announce/clear   POST /api/announce/sound type=disq</pre></details>
+<h3>Pull server (passive mode)</h3>
+<div class="meta">When the results system cannot reach this unit (NAT, phone hotspot), the unit long-polls the server
+  for announcements and print jobs itself (ObTisk pull protocol, docs/pull-protocol.md). Empty URL = off.</div>
+<div class="row"><label><input type="checkbox" id="pull_enabled"> enabled</label>
+  <input type="text" id="pull_url" class="wide" placeholder="https://server/api/obtisk/v1"></div>
+<div class="row"><input type="password" id="pull_token" class="wide" placeholder="Bearer token">
+  <label class="small"><input type="checkbox" id="pull_token_clear"> clear</label></div>
+<div class="row"><label>long poll <input type="number" id="pull_wait" class="num" min="0" max="50"> s</label>
+  <label><input type="checkbox" id="pull_print"> print jobs</label>
+  <label class="small" title="only for self-signed test servers"><input type="checkbox" id="pull_insecure"> skip TLS check</label>
+  <button onclick="savePull()">Save</button><span class="msg" id="m-pull"></span></div>
 
 <h2>Printer</h2>
 <div class="meta">Raw TCP (socket:// / JetDirect) on the port below. Plain UTF-8 text is printed in PC852 with feed + cut,
@@ -213,7 +225,11 @@ async function save(body, m) {
 }
 
 function fill() {
-  for (const k of ['printer_port','device_id','tz','ntp','raw_port','meos_host','meos_port','units','url','heartbeat_s']) $(k).value = cfg[k];
+  for (const k of ['printer_port','device_id','tz','ntp','raw_port','meos_host','meos_port','units','url','heartbeat_s','pull_url','pull_wait']) $(k).value = cfg[k];
+  $('pull_print').checked = cfg.pull_print; $('pull_enabled').checked = cfg.pull_enabled;
+  $('pull_insecure').checked = cfg.pull_insecure;
+  $('pull_token').value = ''; $('pull_token').placeholder = cfg.pull_token_set ? 'token set (unchanged)' : 'Bearer token';
+  $('pull_token_clear').checked = false;
   document.querySelectorAll('input[name=mode]').forEach(r => r.checked = r.value === cfg.mode);
   $('baud').value = String(cfg.baud);
   if (window.stationFill) window.stationFill(cfg);
@@ -244,6 +260,12 @@ function saveSi() {
              meos_port: +$('meos_port').value, units: +$('units').value, url: $('url').value, heartbeat_s: +$('heartbeat_s').value};
   if ($('token_clear').checked) b.token = ''; else if ($('token').value) b.token = $('token').value;
   save(b, 'm-si');
+}
+function savePull() {
+  const b = {pull_enabled: $('pull_enabled').checked, pull_url: $('pull_url').value, pull_wait: +$('pull_wait').value,
+             pull_print: $('pull_print').checked, pull_insecure: $('pull_insecure').checked};
+  if ($('pull_token_clear').checked) b.pull_token = ''; else if ($('pull_token').value) b.pull_token = $('pull_token').value;
+  save(b, 'm-pull');
 }
 function saveLcd() {
   const b = {lcd: $('lcd').value, lcd_rotation: +$('lcd_rotation').value};
@@ -386,6 +408,10 @@ async function refresh() {
   dot('d-uplink', ['off','raw'].includes(s.mode) ? '' : ['idle','connected'].includes(u.state) ? 'ok' : u.state === 'error' ? 'err' : 'warn');
   $('s-uplink').textContent = `${s.mode}` + (['off','raw'].includes(s.mode) ? '' : `: ${u.state}` + (u.error ? ' - ' + u.error : '') +
     ` · sent ${u.sent} · queued ${u.pending}`);
+  const p = s.pull || {state: 'off'};
+  dot('d-pull', p.state === 'off' ? '' : p.state === 'online' ? 'ok' : p.state === 'no wifi' ? 'warn' : 'err');
+  $('s-pull').textContent = p.state === 'off' ? 'off' : p.state + (p.error ? ' - ' + p.error : '') +
+    ` · ${p.events} events · printed ${p.printed}` + (p.failed ? ` · failed ${p.failed}` : '') + (p.queue ? ` · queue ${p.queue}` : '');
   $('hist').innerHTML = '';
   for (const e of s.history) {
     const tr = document.createElement('tr');

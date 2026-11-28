@@ -11,3 +11,8 @@ void notice_current_json(JsonDocument& d);  // status hook: d["announce"] = curr
 void notice_clear();                        // LCD button
 // fields as in the API (all optional except type); "" = ok, else an error for the caller
 String notice_post(JsonObjectConst in, JsonObject out);
+// announcement from the pull server (pull.cpp): rid = its id, age_ms = how old it already is.
+// Late ones get less time on screen and no sound; older than their `seconds` only go to the history.
+String notice_post_ex(JsonObjectConst in, JsonObject out, const String& rid, uint32_t age_ms);
+// fill "headline" / "subline" from type / place / title when missing (display items from the pull server)
+void notice_fill_texts(JsonObject o);

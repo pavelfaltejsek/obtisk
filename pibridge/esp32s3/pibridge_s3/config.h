@@ -48,6 +48,13 @@ struct Config {
   String sound = "none";
   int8_t snd_bclk = 4, snd_ws = 5, snd_dout = 6;
   uint8_t snd_volume = 70;          // 0-100
+  // passive mode: long-poll a server for announcements + print jobs (docs/pull-protocol.md)
+  bool pull_enabled = true;
+  String pull_url;                  // e.g. https://server/api/obtisk/v1, empty = off
+  String pull_token;
+  uint8_t pull_wait = 25;           // long-poll seconds
+  bool pull_print = true;           // take print jobs too (off: announcements only)
+  bool pull_insecure = false;       // skip the TLS certificate check (self-signed test servers only)
   // time
   String tz = "CET-1CEST,M3.5.0,M10.5.0/3";
   String ntp = "pool.ntp.org";

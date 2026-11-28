@@ -13,7 +13,7 @@ rsync -az --delete "$ROOT/pi/" "$PI_HOST:/tmp/pibridge/"
 
 if [[ "$MODE" == "--quick" ]]; then
   ssh "$PI_HOST" 'sudo install -m 0755 /tmp/pibridge/tm88_bridge.py /opt/pibridge/ &&
-    sudo install -m 0644 /tmp/pibridge/escpos_preview.py /tmp/pibridge/si_protocol.py /tmp/pibridge/announce.py /opt/pibridge/ &&
+    sudo install -m 0644 /tmp/pibridge/escpos_preview.py /tmp/pibridge/si_protocol.py /tmp/pibridge/announce.py /tmp/pibridge/pull.py /opt/pibridge/ &&
     sudo install -m 0755 /tmp/pibridge/si_bridge.py /tmp/pibridge/lcd_status.py /opt/pibridge/ &&
     sudo install -m 0644 /tmp/pibridge/web/* /opt/pibridge/web/ &&
     sudo systemctl restart tm88-bridge si-bridge &&

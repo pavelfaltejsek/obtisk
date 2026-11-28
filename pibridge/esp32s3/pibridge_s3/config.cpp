@@ -82,6 +82,13 @@ void config_to_json(const Config& c, JsonObject o, bool secrets) {
   o["snd_ws"] = c.snd_ws;
   o["snd_dout"] = c.snd_dout;
   o["snd_volume"] = c.snd_volume;
+  o["pull_enabled"] = c.pull_enabled;
+  o["pull_url"] = c.pull_url;
+  if (secrets) o["pull_token"] = c.pull_token;
+  else o["pull_token_set"] = !c.pull_token.isEmpty();
+  o["pull_wait"] = c.pull_wait;
+  o["pull_print"] = c.pull_print;
+  o["pull_insecure"] = c.pull_insecure;
   o["tz"] = c.tz;
   o["ntp"] = c.ntp;
   o["wg_enabled"] = c.wg_enabled;
@@ -206,6 +213,19 @@ static String merge(Config& c, JsonObjectConst j) {
     }
   }
   if (j["lcd_rotation"].is<int>()) c.lcd_rotation = j["lcd_rotation"].as<int>() & 3;
+  if (j["pull_url"].is<const char*>()) {
+    String u = j["pull_url"].as<String>();
+    u.trim();
+    while (u.endsWith("/")) u.remove(u.length() - 1);
+    if (!u.isEmpty() && !u.startsWith("http://") && !u.startsWith("https://"))
+      return "pull_url must start with http:// or https://";
+    c.pull_url = u;
+  }
+  if (j["pull_token"].is<const char*>()) c.pull_token = j["pull_token"].as<String>();
+  if (j["pull_wait"].is<int>()) c.pull_wait = constrain(j["pull_wait"].as<int>(), 0, 50);
+  if (j["pull_print"].is<bool>()) c.pull_print = j["pull_print"];
+  if (j["pull_enabled"].is<bool>()) c.pull_enabled = j["pull_enabled"];
+  if (j["pull_insecure"].is<bool>()) c.pull_insecure = j["pull_insecure"];
   if (j["tz"].is<const char*>()) c.tz = j["tz"].as<String>();
   if (j["ntp"].is<const char*>()) c.ntp = j["ntp"].as<String>();
   if (j["wg_conf"].is<const char*>()) {

@@ -33,6 +33,11 @@ Git repo root is the parent folder `ObTisk/` (README.md overview + .gitignore th
    events) in
    `esp32/lib/pibridge_common/`, both build.sh pass it as `--library`. See `esp32s3/README.md`.
 
+6. **Pull protocol (passive mode)** – `docs/pull-protocol.md` (repo root). Pi: `pi/pull.py` (used by si_bridge,
+   print jobs → tm88_bridge `POST /api/print/raw?wait=1`), S3: `esp32s3/pibridge_s3/pull.cpp`
+   (announce → `notice_post_ex`, print → `printer_print_job`). Test server: `mac/mock_pull_server.py`.
+   `/api/announce` GET returns `display_recent` (last 6 for /display, server list wins).
+
 ## Conventions
 - Conversation in Czech; **all code, comments, log messages and identifiers in English**.
 - Python 3.11 + aiohttp from apt on the Pi (no pip on the Pi). Keep stdlib + aiohttp only

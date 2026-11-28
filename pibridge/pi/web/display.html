@@ -38,7 +38,29 @@
            font-weight: 800; background: #e02020; display: none; }
   #enable { position: fixed; top: calc(1rem + env(safe-area-inset-top)); right: calc(1rem + env(safe-area-inset-right)); padding: .6rem 1rem; font-size: 1rem; border-radius: 6px;
             border: 0; background: #ffffff22; color: #fff; cursor: pointer; }
-  #err { position: fixed; bottom: calc(.5rem + env(safe-area-inset-bottom)); left: calc(.5rem + env(safe-area-inset-left)); font-size: .9rem; opacity: .6; }
+  #err { position: fixed; top: calc(.5rem + env(safe-area-inset-top)); left: calc(.5rem + env(safe-area-inset-left)); font-size: .9rem; opacity: .6; }
+  /* last 6 announcements under the current one */
+  :root { --rh: 33vh; }
+  body.hasrecent #wrap { bottom: var(--rh); }
+  body.hasrecent #big { font-size: min(18vw, 21vh); }
+  body.hasrecent #card { font-size: min(7vw, 8vh); margin-top: 2vh; }
+  body.hasrecent #l1 { font-size: min(5vw, 6vh); margin-top: 1.2vh; }
+  body.hasrecent #l2 { font-size: min(4vw, 4.6vh); }
+  body.hasrecent #strip { bottom: var(--rh); }
+  body.hasrecent #hint { bottom: calc(var(--rh) + 1rem); }
+  #recent { position: fixed; left: 0; right: 0; bottom: 0; height: var(--rh); box-sizing: border-box;
+            padding: .8vh calc(2vw + env(safe-area-inset-right)) calc(.8vh + env(safe-area-inset-bottom)) calc(2vw + env(safe-area-inset-left));
+            background: #0b0e16; color: #fff; display: none; flex-direction: column; justify-content: flex-start; }
+  body.hasrecent #recent { display: flex; }
+  .row { display: flex; align-items: center; height: calc((var(--rh) - 2vh) / 6); font-size: min(3.6vw, 3.4vh);
+         white-space: nowrap; overflow: hidden; border-top: 1px solid #ffffff14; }
+  .row:first-child { border-top: 0; }
+  .row .t { width: 4.2em; opacity: .55; font-variant-numeric: tabular-nums; flex: none; }
+  .row .h { width: 7.5em; padding: .1em .4em; margin-right: .6em; border-radius: .25em; font-weight: 800;
+            text-align: center; flex: none; overflow: hidden; text-overflow: ellipsis; }
+  .row .c { width: 5.5em; font-weight: 700; font-variant-numeric: tabular-nums; flex: none; }
+  .row .n { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .row .n small { opacity: .55; font-size: .85em; margin-left: .5em; }
   .blink { animation: blink .5s steps(1) infinite; }
   @keyframes blink { 50% { background: #fff; color: #e02020; } }
 </style>
@@ -48,6 +70,7 @@
 <div id="strip" class="blink">+ VRAŤ PŮJČENÝ ČIP</div>
 <button id="enable">🔇 zapnout zvuk</button>
 <div id="hint">Celá obrazovka: Sdílet → Přidat na plochu</div>
+<div id="recent"></div>
 <div id="err"></div>
 <script>
 // plain ES2017 only: old iPads (iOS 12 / Safari 12) have no ?. ?? and no AudioNode.connect() chaining
@@ -56,7 +79,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const STYLE = { ok: ["#1a7f1a", "#fff"], place: ["#f0be14", "#000"], disq: ["#aa1111", "#fff"],
                 rental: ["#e02020", "#fff"], unknown: ["#6e28a0", "#fff"], text: ["#2a3550", "#fff"] };
-let sounds = {}, audio = null, lastId = null;
+let sounds = {}, audio = null, lastId = null, recentKey = "";
 const devName = document.title.indexOf("{{") === 0 ? "" : document.title;   // raw file opened without a server
 // in Safari (not started from the home screen) show how to get the full-screen app
 if (navigator.standalone === false) {
@@ -114,6 +137,23 @@ function render(a) {
   $("strip").style.display = a.rental && a.type !== "rental" ? "block" : "none";
 }
 
+// rows = display_recent from GET /api/announce: the device (or the pull server) already picked the 6
+function renderRecent(rows) {
+  rows = (rows || []).slice(0, 6);
+  const key = JSON.stringify(rows);
+  if (key === recentKey) return;                   // no DOM churn every 700 ms
+  recentKey = key;
+  document.body.classList.toggle("hasrecent", rows.length > 0);
+  $("recent").innerHTML = rows.map(r => {
+    const st = STYLE[r.type] || STYLE.text;
+    const who = [r.name, r.time].filter(Boolean).join(" · ") || r.text || r.subline || "";
+    return `<div class="row"><span class="t">${esc(r.at)}</span>` +
+      `<span class="h" style="background:${st[0]};color:${st[1]}">${esc(r.headline)}</span>` +
+      `<span class="c">${r.card != null ? esc(r.card) : ""}</span>` +
+      `<span class="n">${esc(who)}${r.club ? `<small>${esc(r.club)}</small>` : ""}</span></div>`;
+  }).join("");
+}
+
 async function poll() {
   try {
     const r = await fetch("/api/announce?t=" + Date.now(), { cache: "no-store", credentials: "same-origin",
@@ -125,8 +165,9 @@ async function poll() {
     if (a && a.id !== lastId && lastId !== null && a.sound) play(a.type);
     if (lastId === null || a) lastId = a ? a.id : 0;
     render(a);
+    renderRecent(j.display_recent);
     $("err").textContent = "";
-  } catch (e) { $("err").textContent = "no connection to the Pi (" + e.message + ")"; }
+  } catch (e) { $("err").textContent = "no connection to the unit (" + e.message + ")"; }
 }
 poll(); setInterval(poll, 700);
 </script>

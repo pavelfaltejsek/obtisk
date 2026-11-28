@@ -11,6 +11,9 @@ Announcements (POST /api/announce: punching OK, n-th place, DISQ, rental card,
 unknown card, free text) are shown on the LCD and /display and play a sound
 through ALSA (aplay; e.g. an I2S amplifier).
 
+Passive mode (PULL_URL set): the bridge long-polls a server for announcements and
+print jobs (docs/pull-protocol.md); print jobs go to tm88_bridge (PRINT_URL).
+
 Target host/port and on/off are set on the web page (SI_HTTP_PORT, default 8081)
 and stored in STATE_DIR/config.json. While forwarding is off the serial port is
 released, so ser2net (raw TCP 10001) can use the station instead. Both sides
@@ -33,9 +36,10 @@ import time
 from collections import deque
 from pathlib import Path
 
-from aiohttp import web
+from aiohttp import ClientSession, ClientTimeout, web
 
 import announce as ann
+import pull
 import si_protocol as si
 
 SI_DEV = os.getenv("SI_DEV", "/dev/sportident")
@@ -54,6 +58,17 @@ SOUND_VOLUME = int(os.getenv("SOUND_VOLUME", "70"))  # 0..100, baked into the ge
 SOUND_DIR = Path(os.getenv("SOUND_DIR", "/etc/pibridge/sounds"))  # <type>.wav overrides the built-in
 DEVICE_NAME = html.escape(os.getenv("DEVICE_NAME", socket.gethostname()))  # home-screen app name
 DEDUP_SECONDS = 600                                  # same card+code+time again = radio duplicate
+# passive mode: long-poll a server for announcements + print jobs (docs/pull-protocol.md)
+PULL_URL = os.getenv("PULL_URL", "")                 # e.g. https://server/api/obtisk/v1, empty = off
+if os.getenv("PULL_ENABLED", "1") in ("0", "false", "no", "off"):
+    PULL_URL = ""
+PULL_TOKEN = os.getenv("PULL_TOKEN", "")
+PULL_WAIT = int(os.getenv("PULL_WAIT", "25"))
+PULL_DEVICE = os.getenv("PULL_DEVICE", socket.gethostname())
+PULL_PRINT = os.getenv("PULL_PRINT", "1") not in ("0", "false", "no", "off")
+PRINT_URL = os.getenv("PRINT_URL", "http://127.0.0.1:8080").rstrip("/")   # local tm88_bridge
+PRINT_TOKEN = os.getenv("PRINT_TOKEN", "")           # tm88_bridge HTTP_TOKEN
+FW_VERSION = "pibridge-pi si_bridge"
 
 DEFAULT_CONFIG = {"enabled": False, "host": "", "port": 10000, "units_per_second": 10,
                   "rental_cards": ""}
@@ -168,6 +183,8 @@ class State:
     ann_seq = 0
     sound: dict = {"enabled": SOUND, "device": SOUND_DEVICE or "default", "error": ""}
     player: "asyncio.subprocess.Process | None" = None
+    puller: "pull.PullClient | None" = None
+    printer_cache: tuple[float, dict] = (0.0, {})
 
 
 def submit(event: dict) -> None:
@@ -468,19 +485,104 @@ def current_announcement() -> dict | None:
     return None
 
 
-def post_announcement(body: dict) -> dict:
+def post_announcement(body: dict, rid: str | None = None,
+                      created_ms: int | None = None, server_ms: int | None = None) -> dict:
+    """Local POST /api/announce, or an announce event from the pull server (rid = its id).
+
+    A pulled announcement that arrives late gets less time on screen and no sound; one older than
+    its `seconds` only goes to the history (see pull.announce_timing).
+    """
     a = ann.normalize(body)
+    left, sound_ok = pull.announce_timing(created_ms, server_ms, a["seconds"])
     State.ann_seq += 1
-    a.update(id=State.ann_seq, at=time.strftime("%H:%M:%S"), until=time.time() + a["seconds"],
-             headline=ann.headline(a), subline=ann.subline(a))
+    a.update(id=State.ann_seq, rid=rid or None, at=time.strftime("%H:%M:%S"), until=time.time() + left,
+             headline=ann.headline(a), subline=ann.subline(a), source="pull" if rid else "local")
     if a["card"] is not None and a["type"] != "rental" and is_rental(a["card"]):
         a["rental"] = True                           # results system did not know: remind anyway
-    State.announcement = a
+    a["sound"] = bool(a["sound"] and sound_ok)       # late pulled announcement: silent on /display too
+    if left > 0:
+        State.announcement = a
     State.ann_history.appendleft(a)
-    log.info("announce #%d %s %s card=%s %s", a["id"], a["type"], a["headline"], a["card"], a["name"])
-    if a["sound"]:
+    log.info("announce #%d%s %s %s card=%s %s%s", a["id"], f" ({rid})" if rid else "", a["type"],
+             a["headline"], a["card"], a["name"], "" if left > 0 else " - stale, history only")
+    if a["sound"] and left > 0:
         play_sound(a["type"])
     return a
+
+
+def clear_announcement() -> None:
+    State.announcement = None
+    if State.player and State.player.returncode is None:
+        State.player.kill()
+
+
+def display_item(i: dict) -> dict:
+    """One row of the /display recent list, from a local announcement or a server display item."""
+    at = i.get("at")
+    if isinstance(at, (int, float)):                 # server item: Unix ms (or s)
+        at = time.strftime("%H:%M:%S", time.localtime(at / 1000 if at > 1e11 else at))
+    elif isinstance(at, str) and "T" in at:          # ISO 8601
+        at = at.split("T", 1)[1]
+    out = {k: i.get(k) for k in ("type", "place", "card", "name", "club", "time", "text", "headline", "subline")}
+    out["id"] = i.get("rid") or i.get("id")
+    out["at"] = (at or "")[:5]                       # HH:MM
+    if not out["headline"]:
+        try:
+            out["headline"], out["subline"] = ann.headline(i), ann.subline(i)
+        except (KeyError, TypeError):
+            out["headline"] = str(i.get("type", "")).upper()
+    return out
+
+
+def display_recent() -> tuple[list[dict], str]:
+    cur = current_announcement()
+    cur_id = (cur.get("rid") or cur["id"]) if cur else None
+    server = State.puller.display if State.puller else None
+    items, source = pull.pick_display_recent(server, list(State.ann_history), cur_id)
+    return [display_item(i) for i in items], source
+
+
+# --- passive mode: printer bridge glue ----------------------------------------
+def print_headers() -> dict:
+    return {"Authorization": f"Bearer {PRINT_TOKEN}"} if PRINT_TOKEN else {}
+
+
+async def forward_print(job_id: str, data: bytes, copies: int) -> None:
+    """Hand a pulled job to tm88_bridge and wait until it is on paper."""
+    timeout = ClientTimeout(total=None, sock_connect=5)
+    async with ClientSession(timeout=timeout, headers=print_headers()) as s:
+        for _ in range(copies):
+            async with s.post(f"{PRINT_URL}/api/print/raw", params={"wait": "1", "normalize": "1",
+                                                                    "source": f"pull-{job_id}"},
+                              data=data, headers={"Content-Type": "application/octet-stream"}) as r:
+                if r.status == 400:
+                    raise pull.PrintRejected((await r.text())[:120])
+                if r.status != 200:
+                    raise OSError(f"printer bridge HTTP {r.status}")
+
+
+async def printer_status() -> dict:
+    """status.printer for the pull heartbeat, from tm88_bridge (cached 3 s)."""
+    at, st = State.printer_cache
+    if time.monotonic() - at < 3:
+        return st
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=1.5), headers=print_headers()) as s:
+            async with s.get(f"{PRINT_URL}/api/status") as r:
+                j = await r.json(content_type=None)
+        p = j.get("status") or {}
+        if p.get("error"):
+            st = {"printer": "error", "printer_detail": str(p["error"])[:80]}
+        elif p.get("online") is False:
+            st = {"printer": "offline", "printer_detail": ""}
+        else:
+            st = {"printer": {"end": "paper_out", "near_end": "paper_near_end"}.get(p.get("paper"), "ok"),
+                  "printer_detail": ""}
+        st["printer_queue"] = j.get("queue", 0)
+    except Exception as e:                            # bridge not running / no printer
+        st = {"printer": "offline", "printer_detail": f"printer bridge: {e}"[:80]}
+    State.printer_cache = (time.monotonic(), st)
+    return st
 
 
 def sound_file(kind: str) -> Path:
@@ -621,7 +723,8 @@ async def api_status(_: web.Request) -> web.Response:
                               "link": State.link, "pending": len(State.pending),
                               "device": ", ".join(s["device"] for s in stations) or " ".join(SI_DEVS),
                               "duplicates": State.duplicates, "history": hist,
-                              "announce": current_announcement(), "sound": State.sound})
+                              "announce": current_announcement(), "sound": State.sound,
+                              "pull": State.puller.status_json() if State.puller else {"state": "off"}})
 
 
 async def request_fields(request: web.Request) -> dict:
@@ -651,14 +754,14 @@ async def api_announce_post(request: web.Request) -> web.Response:
 
 
 async def api_announce_get(_: web.Request) -> web.Response:
+    recent6, source = display_recent()
     return web.json_response({"current": current_announcement(), "recent": list(State.ann_history),
+                              "display_recent": recent6, "source": source,
                               "types": ann.TYPES, "sounds": ann.SOUNDS, "sound": State.sound})
 
 
 async def api_announce_clear(_: web.Request) -> web.Response:
-    State.announcement = None
-    if State.player and State.player.returncode is None:
-        State.player.kill()
+    clear_announcement()
     return web.json_response({"ok": True})
 
 
@@ -728,13 +831,22 @@ async def on_startup(app: web.Application) -> None:
         await asyncio.get_running_loop().run_in_executor(None, prepare_sounds)
     app["stations"] = asyncio.create_task(stations_task())
     app["sender"] = asyncio.create_task(sender())
-    log.info("si-bridge: devs=%s http=:%d sound=%s config=%s", SI_DEVS, HTTP_PORT,
-             (SOUND_DEVICE or "default") if SOUND else "off", State.config)
+    if PULL_URL:
+        State.puller = pull.PullClient(
+            base_url=PULL_URL, token=PULL_TOKEN, device=PULL_DEVICE, fw=FW_VERSION, wait=PULL_WAIT,
+            state_dir=STATE_DIR, on_announce=post_announcement, on_clear=clear_announcement,
+            print_job=forward_print if PULL_PRINT else None,
+            printer_status=printer_status if PULL_PRINT else None)
+        app["puller"] = asyncio.create_task(State.puller.run())
+    log.info("si-bridge: devs=%s http=:%d sound=%s pull=%s config=%s", SI_DEVS, HTTP_PORT,
+             (SOUND_DEVICE or "default") if SOUND else "off", PULL_URL or "-", State.config)
 
 
 async def on_cleanup(app: web.Application) -> None:
     app["sender"].cancel()
     app["stations"].cancel()
+    if "puller" in app:
+        app["puller"].cancel()
     for r in State.readers.values():
         r.stop_event.set()
     for r in State.readers.values():

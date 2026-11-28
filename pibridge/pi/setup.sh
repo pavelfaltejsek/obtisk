@@ -28,12 +28,16 @@ install -d "$APP_DIR" "$APP_DIR/web" "$CONF_DIR"
 install -m 0755 "$SRC_DIR/tm88_bridge.py" "$APP_DIR/"
 install -m 0644 "$SRC_DIR/escpos_preview.py" "$APP_DIR/"
 install -m 0755 "$SRC_DIR/si_bridge.py" "$APP_DIR/"
-install -m 0644 "$SRC_DIR/si_protocol.py" "$SRC_DIR/announce.py" "$APP_DIR/"
+install -m 0644 "$SRC_DIR/si_protocol.py" "$SRC_DIR/announce.py" "$SRC_DIR/pull.py" "$APP_DIR/"
 install -m 0755 "$SRC_DIR/lcd_status.py" "$APP_DIR/"
 install -m 0644 "$SRC_DIR"/web/* "$APP_DIR/web/"
 if [[ ! -f "$CONF_DIR/tm88.env" ]]; then
   install -m 0640 -g "$SVC_USER" "$SRC_DIR/tm88.env.example" "$CONF_DIR/tm88.env"
   echo "    created $CONF_DIR/tm88.env - edit POLL_URL/ACK_URL/tokens there"
+fi
+if [[ ! -f "$CONF_DIR/si.env" ]]; then
+  install -m 0640 -g "$SVC_USER" "$SRC_DIR/si.env.example" "$CONF_DIR/si.env"
+  echo "    created $CONF_DIR/si.env - set PULL_URL/PULL_TOKEN there for passive mode"
 fi
 
 echo "==> udev rules"

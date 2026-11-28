@@ -8,6 +8,7 @@
 #include "lcd.h"
 #include "net.h"
 #include "printer_server.h"
+#include "pull.h"
 #include "raw_bridge.h"
 #include "sound.h"
 #include "station.h"
@@ -79,6 +80,7 @@ void setup() {
             net_connected});
   web_begin();
   sound_begin();
+  pull_begin();
   lcd_ui_begin();
 }
 

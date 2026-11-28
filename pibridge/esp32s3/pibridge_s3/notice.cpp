@@ -5,10 +5,15 @@
 #include "config.h"
 #include "display_html.h"
 #include "icon_png.h"
+#include "pull.h"
 #include "sound.h"
+
+static constexpr uint32_t SOUND_MAX_AGE_MS = 5000;  // older pulled announcements are shown silently
+static constexpr size_t DISPLAY_RECENT = 6;
 
 struct Notice {
   uint32_t id = 0;
+  String rid;         // id on the pull server, empty = posted locally
   String type, headline, subline, name, club, time, title, text, at;
   int64_t card = -1;  // -1 = none
   int place = 0;
@@ -84,6 +89,7 @@ static bool num(JsonVariantConst v, int64_t& out, bool& has) {
 
 static void to_json(const Notice& n, JsonObject o, bool remaining) {
   o["id"] = n.id;
+  if (!n.rid.isEmpty()) o["rid"] = n.rid;
   o["type"] = n.type;
   o["headline"] = n.headline;
   o["subline"] = n.subline;
@@ -108,7 +114,9 @@ static bool active_locked() {
   return cur_on;
 }
 
-String notice_post(JsonObjectConst in, JsonObject out) {
+String notice_post(JsonObjectConst in, JsonObject out) { return notice_post_ex(in, out, "", 0); }
+
+String notice_post_ex(JsonObjectConst in, JsonObject out, const String& rid, uint32_t age_ms) {
   Notice n;
   String type = clean(in["type"], 20);
   type.toLowerCase();
@@ -157,18 +165,41 @@ String notice_post(JsonObjectConst in, JsonObject out) {
     strftime(b, sizeof b, "%H:%M:%S", &tm);
     n.at = b;
   }
+  bool show = (int32_t)(n.seconds * 1000UL) - (int32_t)age_ms >= 1000;
+  n.sound = n.sound && age_ms < SOUND_MAX_AGE_MS;   // /display plays it too: same flag
+  n.rid = rid;
   xSemaphoreTake(mtx, portMAX_DELAY);
   n.id = next_id++;
-  n.start_ms = millis();
-  cur = n;
-  cur_on = true;
+  n.start_ms = millis() - age_ms;                    // a late one has less time left on screen
+  if (show) {
+    cur = n;
+    cur_on = true;
+  }
   recent.push_front(n);
   if (recent.size() > 20) recent.pop_back();
   xSemaphoreGive(mtx);
-  log_i("announce #%u %s %s card=%lld %s", n.id, n.type.c_str(), n.headline.c_str(), n.card, n.name.c_str());
-  if (n.sound) sound_play(n.type.c_str());
+  log_i("announce #%u%s %s %s card=%lld %s%s", n.id, rid.isEmpty() ? "" : (" (" + rid + ")").c_str(), n.type.c_str(),
+        n.headline.c_str(), n.card, n.name.c_str(), show ? "" : " - stale, history only");
+  if (n.sound && show) sound_play(n.type.c_str());
   to_json(n, out, false);
   return "";
+}
+
+void notice_fill_texts(JsonObject o) {
+  String type = o["type"] | "";
+  for (auto& t : TYPES) {
+    if (type != t.type) continue;
+    if (!o["headline"].is<const char*>() || o["headline"].as<String>().isEmpty()) {
+      String title = o["title"] | "";
+      o["headline"] = !title.isEmpty() ? title : t.headline ? String(t.headline) : String(o["place"] | 0) + ". MÍSTO";
+    }
+    if (!o["subline"].is<const char*>()) o["subline"] = t.subline;
+    return;
+  }
+  if (!o["headline"].is<const char*>()) {
+    type.toUpperCase();
+    o["headline"] = type;
+  }
 }
 
 void notice_current_json(JsonDocument& d) {
@@ -257,7 +288,35 @@ static void api_get() {
   xSemaphoreTake(mtx, portMAX_DELAY);
   JsonArray r = d["recent"].to<JsonArray>();
   for (auto& n : recent) to_json(n, r.add<JsonObject>(), false);
+  bool on = active_locked();
+  uint32_t cur_id = on ? cur.id : 0;
+  String cur_rid = on ? cur.rid : "";
   xSemaphoreGive(mtx);
+  // the 6 rows under the current announcement on /display: from the pull server if it sends them
+  JsonArray dr = d["display_recent"].to<JsonArray>();
+  if (pull_display_recent(dr, cur_rid, DISPLAY_RECENT)) {
+    d["source"] = "server";
+  } else {
+    d["source"] = "device";
+    xSemaphoreTake(mtx, portMAX_DELAY);
+    for (auto& n : recent) {
+      if (dr.size() >= DISPLAY_RECENT) break;
+      if (on && n.id == cur_id) continue;
+      JsonObject o = dr.add<JsonObject>();
+      o["id"] = n.rid.isEmpty() ? String(n.id) : n.rid;
+      o["at"] = n.at.substring(0, 5);
+      o["type"] = n.type;
+      o["headline"] = n.headline;
+      o["subline"] = n.subline;
+      if (n.card >= 0) o["card"] = n.card;
+      if (n.place) o["place"] = n.place;
+      o["name"] = n.name;
+      o["club"] = n.club;
+      o["time"] = n.time;
+      o["text"] = n.text;
+    }
+    xSemaphoreGive(mtx);
+  }
   JsonObject t = d["types"].to<JsonObject>();
   for (auto& x : TYPES) t[x.type] = x.seconds;
   sound_tables_json(d["sounds"].to<JsonObject>());

@@ -16,6 +16,7 @@
 #include "escpos.h"
 #include "net.h"
 #include "notice.h"
+#include "pull.h"
 #include "printer_server.h"
 #include "sound.h"
 #include "usb_bus.h"
@@ -86,6 +87,7 @@ void status_json(JsonDocument& d) {
   raw_bridge_json(d["raw"].to<JsonObject>());
   events_history_json(d["history"].to<JsonArray>());
   notice_current_json(d);
+  pull_json(d["pull"].to<JsonObject>());
   sound_json(d["sound"].to<JsonObject>());
   for (auto& h : status_hooks) h(d);
 }

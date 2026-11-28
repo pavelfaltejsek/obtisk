@@ -142,6 +142,31 @@ bool printer_print(const uint8_t* data, size_t len) {
   return ok;
 }
 
+bool printer_print_job(const uint8_t* data, size_t len, String& err) {
+  uint32_t start = millis();
+  while (!usb_printer_present() && millis() - start < WAIT_PRINTER_MS) delay(100);
+  if (!usb_printer_present()) {
+    err = "offline";
+    count_failed("no printer");
+    return false;
+  }
+  set_busy(true, "pull");
+  xSemaphoreTake(job_mtx, portMAX_DELAY);
+  bool ok = write_job(data, len);
+  xSemaphoreGive(job_mtx);
+  if (!ok) {
+    err = "printer stopped accepting data";
+    count_failed(err.c_str());
+  }
+  xSemaphoreTake(st_mtx, portMAX_DELAY);
+  st.jobs++;
+  st.last_job_ms = millis();
+  st.last_job_bytes = len;
+  xSemaphoreGive(st_mtx);
+  set_busy(false);
+  return ok;
+}
+
 void printer_server_begin() {
   job_mtx = xSemaphoreCreateMutex();
   st_mtx = xSemaphoreCreateMutex();
