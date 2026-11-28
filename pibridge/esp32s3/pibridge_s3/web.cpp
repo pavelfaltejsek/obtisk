@@ -3,6 +3,9 @@
 #include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <esp_core_dump.h>
+#include <esp_partition.h>
+#include <esp_system.h>
 #include <mbedtls/base64.h>
 
 #include "config.h"
@@ -58,6 +61,86 @@ static void send_ok() {
   send_json(d);
 }
 
+static const char* reset_reason_name() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power on";
+    case ESP_RST_SW: return "software restart";
+    case ESP_RST_PANIC: return "panic (crash)";
+    case ESP_RST_INT_WDT: return "interrupt watchdog";
+    case ESP_RST_TASK_WDT: return "task watchdog";
+    case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_BROWNOUT: return "brownout (power)";
+    case ESP_RST_DEEPSLEEP: return "deep sleep";
+    case ESP_RST_EXT: return "external pin";
+    default: return "other";
+  }
+}
+
+// last crash stored by the core in the coredump partition: summary as JSON
+static void api_coredump() {
+  if (!auth()) return;
+  JsonDocument d;
+  d["reset_reason"] = reset_reason_name();
+  size_t addr = 0, size = 0;
+  if (esp_core_dump_image_get(&addr, &size) != ESP_OK) {
+    d["present"] = false;
+  } else {
+    d["present"] = true;
+    d["size"] = size;
+    esp_core_dump_summary_t* s = (esp_core_dump_summary_t*)malloc(sizeof(esp_core_dump_summary_t));
+    if (s && esp_core_dump_get_summary(s) == ESP_OK) {
+      char b[16];
+      d["task"] = s->exc_task;
+      snprintf(b, sizeof b, "0x%08lx", (unsigned long)s->exc_pc);
+      d["pc"] = b;
+      d["exc_cause"] = s->ex_info.exc_cause;
+      snprintf(b, sizeof b, "0x%08lx", (unsigned long)s->ex_info.exc_vaddr);
+      d["exc_vaddr"] = b;
+      JsonArray bt = d["backtrace"].to<JsonArray>();
+      for (uint32_t i = 0; i < s->exc_bt_info.depth && i < 16; i++) {
+        snprintf(b, sizeof b, "0x%08lx", (unsigned long)s->exc_bt_info.bt[i]);
+        bt.add(b);
+      }
+      d["bt_corrupted"] = s->exc_bt_info.corrupted;
+      d["elf_sha256"] = String((const char*)s->app_elf_sha256).substring(0, 16);
+    }
+    free(s);
+  }
+  String out;
+  serializeJson(d, out);
+  server.send(200, "application/json", out);
+}
+
+// raw ELF core dump for: esp-coredump info_corefile -c obtisk2.core build/pibridge_s3.ino.elf
+static void api_coredump_raw() {
+  if (!auth()) return;
+  size_t addr = 0, size = 0;
+  if (esp_core_dump_image_get(&addr, &size) != ESP_OK) {
+    server.send(404, "text/plain", "no core dump\n");
+    return;
+  }
+  const esp_partition_t* part =
+      esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_COREDUMP, nullptr);
+  if (!part) {
+    server.send(404, "text/plain", "no coredump partition\n");
+    return;
+  }
+  server.setContentLength(size);
+  server.send(200, "application/octet-stream", "");
+  uint8_t buf[1024];
+  for (size_t off = 0; off < size; off += sizeof buf) {
+    size_t n = min(sizeof buf, size - off);
+    if (esp_partition_read(part, addr - part->address + off, buf, n) != ESP_OK) break;
+    server.sendContent((const char*)buf, n);
+  }
+}
+
+static void api_coredump_erase() {
+  if (!auth()) return;
+  esp_core_dump_image_erase();
+  server.send(200, "application/json", "{\"ok\":true}");
+}
+
 void status_json(JsonDocument& d) {
   Config c = config_get();
   d["device"] = c.device_id;
@@ -80,6 +163,7 @@ void status_json(JsonDocument& d) {
   wg_json(d["wireguard"].to<JsonObject>());
   d["mode"] = mode_name(c.mode);
   d["boot"] = events_boot();
+  d["reset_reason"] = reset_reason_name();
   usb_serial_json(d["serial"].to<JsonObject>());
   station_json(d["station"].to<JsonObject>());
   punchlog_json(d["remote_input"].to<JsonObject>());
@@ -249,6 +333,9 @@ void web_on(const char* path, std::function<void(WebServer&, bool (*)())> handle
 void web_begin() {
   server.on("/", HTTP_GET, page);
   server.on("/api/status", HTTP_GET, api_status);
+  server.on("/api/coredump", HTTP_GET, api_coredump);
+  server.on("/api/coredump.elf", HTTP_GET, api_coredump_raw);
+  server.on("/api/coredump/erase", HTTP_POST, api_coredump_erase);
   server.on("/api/config", HTTP_GET, api_config_get);
   server.on("/api/config", HTTP_POST, api_config_post);
   server.on("/api/scan", api_scan);

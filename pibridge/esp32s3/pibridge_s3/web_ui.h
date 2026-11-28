@@ -408,10 +408,10 @@ async function refresh() {
   dot('d-uplink', ['off','raw'].includes(s.mode) ? '' : ['idle','connected'].includes(u.state) ? 'ok' : u.state === 'error' ? 'err' : 'warn');
   $('s-uplink').textContent = `${s.mode}` + (['off','raw'].includes(s.mode) ? '' : `: ${u.state}` + (u.error ? ' - ' + u.error : '') +
     ` · sent ${u.sent} · queued ${u.pending}`);
-  const p = s.pull || {state: 'off'};
-  dot('d-pull', p.state === 'off' ? '' : p.state === 'online' ? 'ok' : p.state === 'no wifi' ? 'warn' : 'err');
-  $('s-pull').textContent = p.state === 'off' ? 'off' : p.state + (p.error ? ' - ' + p.error : '') +
-    ` · ${p.events} events · printed ${p.printed}` + (p.failed ? ` · failed ${p.failed}` : '') + (p.queue ? ` · queue ${p.queue}` : '');
+  const pl = s.pull || {state: 'off'};
+  dot('d-pull', pl.state === 'off' ? '' : pl.state === 'online' ? 'ok' : pl.state === 'no wifi' ? 'warn' : 'err');
+  $('s-pull').textContent = pl.state === 'off' ? 'off' : pl.state + (pl.error ? ' - ' + pl.error : '') +
+    ` · ${pl.events} events · printed ${pl.printed}` + (pl.failed ? ` · failed ${pl.failed}` : '') + (pl.queue ? ` · queue ${pl.queue}` : '');
   $('hist').innerHTML = '';
   for (const e of s.history) {
     const tr = document.createElement('tr');
