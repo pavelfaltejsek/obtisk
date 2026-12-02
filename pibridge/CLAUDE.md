@@ -1,7 +1,8 @@
 # pibridge – project context
 
 Raspberry Pi (Pi Zero 2 W / Pi OS trixie (Debian 13, Python 3.13); host epsonprinter2) bridge for:
-(**ObTisk2 = ESP32-S3 readout unit, `obtisk2.local` / 192.168.25.98** – OTA: `esp32s3/build.sh ota 192.168.25.98`).
+(**ObTisk2 = ESP32-S3 readout unit, `obtisk2.local` / 192.168.25.98** – OTA: `esp32s3/build.sh ota 192.168.25.98`;
+**ObTisk4** = ESP32-S3 192.168.25.23, I2S 15/16/17, 24 V battery divider on GPIO6 (`battery.cpp`)).
 Git repo root is the parent folder `ObTisk/` (README.md overview + .gitignore there; `konfigy` holds a WireGuard key - ignored).
 1. **Epson TM-T88V (USB, Printer class → /dev/tm88)** – `pi/tm88_bridge.py`, one process owns the printer,
    one serialized queue fed by: raw TCP 9100, polling of web job endpoint (GET next → print → POST ack),

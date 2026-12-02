@@ -88,6 +88,16 @@ printed / failed jobs.
 BCLK GPIO4, WS/LRC GPIO5, DIN GPIO6, VIN 5 V, GND; volume 0-100. Tones are synthesised on the fly
 (`sound.cpp`, tables shared with `pi/announce.py`).
 
+## Main battery (ADC)
+
+Battery voltage through a resistor divider to an **ADC1** pin (GPIO1-10; ADC2 does not work with Wi-Fi),
+at most ~3.1 V on the pin (11 dB attenuation, eFuse-calibrated mV, 16 samples, smoothed).
+Web UI *Display → Battery*: pin, then measure the battery with a multimeter, enter the volts and press
+*Calibrate* (`POST /api/config {"bat_calibrate": 24.0}` → `bat_ratio` = battery V / pin V).
+Optional `bat_empty` / `bat_full` (volts for 0 / 100 %) add a percentage. Status `battery`
+(`voltage`, `adc_mv`, `percent`), LCD row *Bat*, uplink heartbeat `battery`.
+ObTisk4: 24 V battery, 10:1 divider on GPIO6, ratio 11.29 (2125 mV at 24.0 V).
+
 ## Hardware notes
 
 - **VBUS:** the native USB port only powers devices with the **USB-OTG** solder jumper closed.

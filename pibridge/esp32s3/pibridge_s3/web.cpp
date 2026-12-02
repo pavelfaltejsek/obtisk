@@ -8,6 +8,7 @@
 #include <esp_system.h>
 #include <mbedtls/base64.h>
 
+#include "battery.h"
 #include "config.h"
 #include "events.h"
 #include "raw_bridge.h"
@@ -174,6 +175,7 @@ void status_json(JsonDocument& d) {
   notice_current_json(d);
   pull_json(d["pull"].to<JsonObject>());
   sound_json(d["sound"].to<JsonObject>());
+  battery_json(d["battery"].to<JsonObject>());
   for (auto& h : status_hooks) h(d);
 }
 

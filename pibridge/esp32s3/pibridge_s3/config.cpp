@@ -3,6 +3,7 @@
 #include <Preferences.h>
 #include <esp_mac.h>
 
+#include "battery.h"
 #include "wg_tunnel.h"
 
 volatile uint32_t g_cfg_gen = 1;
@@ -82,6 +83,10 @@ void config_to_json(const Config& c, JsonObject o, bool secrets) {
   o["snd_ws"] = c.snd_ws;
   o["snd_dout"] = c.snd_dout;
   o["snd_volume"] = c.snd_volume;
+  o["bat_pin"] = c.bat_pin;
+  o["bat_ratio"] = c.bat_ratio;
+  o["bat_empty"] = c.bat_empty;
+  o["bat_full"] = c.bat_full;
   o["pull_enabled"] = c.pull_enabled;
   o["pull_url"] = c.pull_url;
   if (secrets) o["pull_token"] = c.pull_token;
@@ -191,6 +196,20 @@ static String merge(Config& c, JsonObjectConst j) {
   pin("snd_bclk", c.snd_bclk);
   pin("snd_ws", c.snd_ws);
   pin("snd_dout", c.snd_dout);
+  pin("bat_pin", c.bat_pin);
+  if (c.bat_pin >= 0 && (c.bat_pin < 1 || c.bat_pin > 10)) return "battery: use an ADC1 pin (GPIO1-10)";
+  if (j["bat_ratio"].is<float>()) c.bat_ratio = constrain(j["bat_ratio"].as<float>(), 0.0f, 100.0f);
+  if (j["bat_empty"].is<float>()) c.bat_empty = constrain(j["bat_empty"].as<float>(), 0.0f, 100.0f);
+  if (j["bat_full"].is<float>()) c.bat_full = constrain(j["bat_full"].as<float>(), 0.0f, 100.0f);
+  if (j["bat_calibrate"].is<float>()) {     // "the battery has X V now": ratio from the current reading
+    float v = j["bat_calibrate"].as<float>();
+    int mv = battery_pin_mv(c.bat_pin);
+    if (mv < 0) return "battery: set bat_pin first";
+    if (mv < 50) return "battery: no voltage on GPIO" + String(c.bat_pin);
+    if (mv > 3050) return "battery: GPIO" + String(c.bat_pin) + " at the ADC limit, divider too weak";
+    c.bat_ratio = v * 1000.0f / mv;
+    log_i("battery: %.2f V at %d mV on GPIO%d -> ratio %.3f", v, mv, c.bat_pin, c.bat_ratio);
+  }
   if (j["snd_volume"].is<int>()) c.snd_volume = constrain(j["snd_volume"].as<int>(), 0, 100);
   if (j["sound"].is<const char*>()) {
     String t = j["sound"].as<String>();
@@ -202,14 +221,14 @@ static String merge(Config& c, JsonObjectConst j) {
     int8_t used[] = {c.lcd != "none" ? c.lcd_sck : (int8_t)-1, c.lcd != "none" ? c.lcd_mosi : (int8_t)-1,
                      c.lcd != "none" ? c.lcd_cs : (int8_t)-1, c.lcd != "none" ? c.lcd_dc : (int8_t)-1,
                      c.lcd != "none" ? c.lcd_rst : (int8_t)-1, c.lcd != "none" ? c.lcd_bl : (int8_t)-1,
-                     c.button_pin, 19, 20, 43, 44};
+                     c.button_pin, c.bat_pin, 19, 20, 43, 44};
     for (int a = 0; a < 3; a++) {
       if (sp[a] < 0) return "sound: set BCLK, WS and DIN pins";
       if (sp[a] >= 35 && sp[a] <= 37) return "sound: GPIO35-37 are used by the PSRAM";
       for (int b = a + 1; b < 3; b++)
         if (sp[a] == sp[b]) return "sound: BCLK, WS and DIN must differ";
       for (int8_t u : used)
-        if (u >= 0 && u == sp[a]) return "sound: GPIO" + String(sp[a]) + " is already used (LCD / button / USB / console)";
+        if (u >= 0 && u == sp[a]) return "sound: GPIO" + String(sp[a]) + " is already used (LCD / button / battery / USB / console)";
     }
   }
   if (j["lcd_rotation"].is<int>()) c.lcd_rotation = j["lcd_rotation"].as<int>() & 3;

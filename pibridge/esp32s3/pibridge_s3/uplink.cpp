@@ -3,7 +3,9 @@
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
 #include <WiFi.h>
+#include <math.h>
 
+#include "battery.h"
 #include "config.h"
 #include "events.h"
 #include "net.h"
@@ -69,7 +71,9 @@ static String iso_time(time_t t) {
 static void common_fields(JsonObject o, const Config& c) {
   o["device"] = c.device_id;
   o["boot"] = events_boot();
-  o["battery"] = nullptr;  // mains powered
+  float bv = battery_voltage();
+  if (isnan(bv)) o["battery"] = nullptr;   // mains powered / not measured
+  else o["battery"] = roundf(bv * 100) / 100;
   o["rssi"] = WiFi.RSSI();
   o["queued"] = events_pending();
 }

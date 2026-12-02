@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 
+#include "battery.h"
 #include "config.h"
 #include "events.h"
 #include "lcd.h"
@@ -80,6 +81,7 @@ void setup() {
             net_connected});
   web_begin();
   sound_begin();
+  battery_begin();
   pull_begin();
   lcd_ui_begin();
 }

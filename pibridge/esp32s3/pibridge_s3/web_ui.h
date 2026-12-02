@@ -53,6 +53,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
   <span><span class="dot" id="d-uplink"></span>SI uplink</span><span id="s-uplink">-</span>
   <span><span class="dot" id="d-pull"></span>Pull server</span><span id="s-pull">-</span>
   <span><span class="dot" id="d-wg"></span>WireGuard</span><span id="s-wg">-</span>
+  <span><span class="dot" id="d-bat"></span>Battery</span><span id="s-bat">-</span>
 </div>
 <div class="small bad" id="s-warn"></div>
 <h3 class="small">USB devices</h3>
@@ -190,6 +191,16 @@ PersistentKeepalive = 25"></textarea>
   <select id="snd_test"><option>ok</option><option>place</option><option>disq</option><option>rental</option><option>unknown</option><option>text</option></select>
   <button onclick="post('/api/announce/sound',{type:$('snd_test').value}).then(()=>msg('m-snd','playing')).catch(e=>msg('m-snd',e.message,true))">Test</button>
   <span class="msg" id="m-snd"></span></div>
+<h3 class="small">Battery</h3>
+<div class="meta">Main battery through a resistor divider to an ADC1 pin (GPIO1-10, max ~3.1 V on the pin).
+  Calibrate: measure the battery with a multimeter, enter the volts, press Calibrate (sets the ratio).</div>
+<div class="row"><label>Pin <input type="number" id="bat_pin" class="num"></label>
+  <label>Ratio <input type="number" id="bat_ratio" class="num" step="0.001"></label>
+  <label>0 % at <input type="number" id="bat_empty" class="num" step="0.1"> V</label>
+  <label>100 % at <input type="number" id="bat_full" class="num" step="0.1"> V</label>
+  <button onclick="saveBat()">Save</button></div>
+<div class="row"><label>Battery now <input type="number" id="bat_now" class="num" step="0.01"> V</label>
+  <button onclick="calBat()">Calibrate</button><span class="msg" id="m-bat"></span></div>
 
 <h2>Device</h2>
 <div class="row"><label>Device ID <input type="text" id="device_id"></label></div>
@@ -235,6 +246,7 @@ function fill() {
   if (window.stationFill) window.stationFill(cfg);
   $('lcd').value = cfg.lcd; $('lcd_rotation').value = String(cfg.lcd_rotation);
   for (const k of ['lcd_sck','lcd_mosi','lcd_cs','lcd_dc','lcd_rst','lcd_bl','button_pin']) $(k).value = cfg[k];
+  for (const k of ['bat_pin','bat_ratio','bat_empty','bat_full']) $(k).value = cfg[k];
   $('sound').value = cfg.sound; for (const k of ['snd_bclk','snd_ws','snd_dout','snd_volume']) $(k).value = cfg[k];
   $('token').value = ''; $('token').placeholder = cfg.token_set ? 'token set (unchanged)' : 'Bearer token (optional)';
   $('token_clear').checked = false;
@@ -272,6 +284,12 @@ function saveLcd() {
   for (const k of ['lcd_sck','lcd_mosi','lcd_cs','lcd_dc','lcd_rst','lcd_bl','button_pin']) b[k] = +$(k).value;
   save(b, 'm-lcd');
 }
+function saveBat() {
+  const b = {};
+  for (const k of ['bat_pin','bat_ratio','bat_empty','bat_full']) b[k] = +$(k).value;
+  save(b, 'm-bat');
+}
+function calBat() { save({bat_pin: +$('bat_pin').value, bat_calibrate: +$('bat_now').value}, 'm-bat'); }
 function saveSound() {
   const b = {sound: $('sound').value};
   for (const k of ['snd_bclk','snd_ws','snd_dout','snd_volume']) b[k] = +$(k).value;
@@ -428,6 +446,11 @@ async function refresh() {
     $('hist').appendChild(tr);
   }
   const g = s.wireguard;
+  const bt = s.battery || {pin: -1};
+  dot('d-bat', bt.pin < 0 ? '' : bt.error ? 'err' : bt.warning || (bt.percent != null && bt.percent <= 10) ? 'warn' : 'ok');
+  $('s-bat').textContent = bt.pin < 0 ? 'off' : bt.error ? `GPIO${bt.pin}: ${bt.error} (${bt.adc_mv} mV)` :
+    `${bt.voltage.toFixed(2)} V` + (bt.percent != null ? ` · ${bt.percent} %` : '') + ` · GPIO${bt.pin} ${bt.adc_mv} mV` +
+    (bt.warning ? ' · ' + bt.warning : '');
   dot('d-wg', g.state === 'off' ? '' : g.state === 'up' ? 'ok' : ['invalid','error'].includes(g.state) ? 'err' : 'warn');
   $('s-wg').textContent = g.state === 'off' ? 'off' : `${g.state}` + (g.address ? ` · ${g.address}` : '') +
     (g.endpoint ? ` · ${g.endpoint}` : '') + (g.handshake_age_s !== undefined ? ` · handshake ${fmtAge(g.handshake_age_s)} ago` : '') +

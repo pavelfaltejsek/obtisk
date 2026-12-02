@@ -48,6 +48,10 @@ struct Config {
   String sound = "none";
   int8_t snd_bclk = 4, snd_ws = 5, snd_dout = 6;
   uint8_t snd_volume = 70;          // 0-100
+  // main battery through a resistor divider on an ADC1 pin (battery.cpp)
+  int8_t bat_pin = -1;              // -1 = off
+  float bat_ratio = 0;              // battery volts / pin volts; 0 = not calibrated
+  float bat_empty = 0, bat_full = 0;  // volts for 0 / 100 % (both 0 = no percent)
   // passive mode: long-poll a server for announcements + print jobs (docs/pull-protocol.md)
   bool pull_enabled = true;
   String pull_url;                  // e.g. https://server/api/obtisk/v1, empty = off

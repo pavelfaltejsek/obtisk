@@ -160,6 +160,20 @@ static void status_screen(JsonDocument& d, uint32_t held) {
   } else {
     row(y, St::Off, "Čipy", mode == "raw" ? "čte MeOS přes TCP" : "zatím nic");
   }
+
+  JsonObject b = d["battery"];                // 7th row, only with a battery pin set
+  if ((int)(b["pin"] | -1) >= 0) {
+    y += step;
+    if (b["voltage"].is<float>()) {
+      float v = b["voltage"];
+      String t = fmt("%.1f V", v);
+      int pct = b["percent"] | -1;
+      if (pct >= 0) t += fmt("  %d %%", pct);
+      row(y, pct < 0 || pct > 30 ? St::Ok : pct > 10 ? St::Warn : St::Err, "Bat", t);
+    } else {
+      row(y, St::Warn, "Bat", "nezkalibrováno");
+    }
+  }
 }
 
 static void readouts_screen(JsonDocument& d) {
