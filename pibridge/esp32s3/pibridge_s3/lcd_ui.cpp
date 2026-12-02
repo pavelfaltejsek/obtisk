@@ -6,6 +6,7 @@
 
 #include "config.h"
 #include "lcd.h"
+#include "led.h"
 #include "net.h"
 #include "notice.h"
 #include "web.h"
@@ -202,6 +203,13 @@ static void readouts_screen(JsonDocument& d) {
   }
 }
 
+// background of the card readout screen (also the LED colour)
+static uint16_t event_bg(JsonObject e) {
+  if (strcmp(e["type"] | "", "fail") == 0) return DARK_RED;
+  if (e["error"].is<const char*>()) return DARK_ORANGE;
+  return DARK_GREEN;
+}
+
 static void event_screen(JsonObject e, JsonDocument& d) {
   String mode = d["mode"] | "off", state = e["state"] | "", type = e["type"] | "";
   JsonObject u = d["uplink"];
@@ -222,6 +230,16 @@ static void event_screen(JsonObject e, JsonDocument& d) {
   else big_screen(DARK_GREEN, WHITE, "OK", card, String("čip ") + (e["kind"] | ""), sent);
 }
 
+// background of the announcement screen (also the LED colour)
+static uint16_t notice_bg(const String& type, bool blink) {
+  if (type == "ok") return DARK_GREEN;
+  if (type == "place") return GOLD;
+  if (type == "disq") return DARK_RED;
+  if (type == "rental") return blink ? RED : WHITE;
+  if (type == "unknown") return PURPLE;
+  return HEADER;
+}
+
 static void notice_screen(JsonObject a, bool blink) {
   String type = a["type"] | "", big = a["headline"] | "INFO";
   String card = a["card"].is<long long>() ? String((long long)a["card"]) : "";
@@ -229,12 +247,10 @@ static void notice_screen(JsonObject a, bool blink) {
   String who = name + (!name.isEmpty() && !t.isEmpty() ? " " : "") + t;
   String l1 = who.isEmpty() ? sub : who;
   String l2 = !text.isEmpty() ? text : (!who.isEmpty() ? sub : club);
-  uint16_t bg = HEADER, fg = WHITE;
-  if (type == "ok") bg = DARK_GREEN;
-  else if (type == "place") bg = GOLD, fg = BLACK;
-  else if (type == "disq") bg = DARK_RED;
-  else if (type == "rental") bg = blink ? RED : WHITE, fg = blink ? WHITE : RED;
-  else if (type == "unknown") bg = PURPLE, l1 = "neznámý čip", l2 = who.isEmpty() ? text : who;
+  uint16_t bg = notice_bg(type, blink), fg = WHITE;
+  if (type == "place") fg = BLACK;
+  else if (type == "rental") fg = blink ? WHITE : RED;
+  else if (type == "unknown") l1 = "neznámý čip", l2 = who.isEmpty() ? text : who;
   big_screen(bg, fg, big.c_str(), card, l1, l2);
 }
 
@@ -296,10 +312,7 @@ static void lcd_task(void*) {
         long_fired = false;
       }
     }
-    if (!active) {
-      vTaskDelay(pdMS_TO_TICKS(200));
-      continue;
-    }
+    // the screen logic runs without an LCD too: the RGB LED copies the screen colour
     if (action || held || millis() - last_render > 500) {
       last_render = millis();
       JsonDocument d;
@@ -328,7 +341,13 @@ static void lcd_task(void*) {
       if (overlay_until)
         for (JsonObject e : hist)
           if ((uint32_t)e["seq"] == overlay_seq) ev = e;
-      if (notice_on) notice_screen(an, (millis() / 500) % 2);
+      bool blink = (millis() / 500) % 2;
+      led_screen(notice_on ? notice_bg(an["type"] | "", blink) : !ev.isNull() ? event_bg(ev) : 0);
+      if (!active) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        continue;
+      }
+      if (notice_on) notice_screen(an, blink);
       else if (!ev.isNull()) event_screen(ev, d);
       else if (screen == 1) readouts_screen(d);
       else status_screen(d, held);

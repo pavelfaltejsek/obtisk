@@ -10,6 +10,7 @@
 
 #include "battery.h"
 #include "config.h"
+#include "led.h"
 #include "events.h"
 #include "raw_bridge.h"
 #include "punchlog.h"
@@ -176,6 +177,7 @@ void status_json(JsonDocument& d) {
   pull_json(d["pull"].to<JsonObject>());
   sound_json(d["sound"].to<JsonObject>());
   battery_json(d["battery"].to<JsonObject>());
+  led_json(d["led"].to<JsonObject>());
   for (auto& h : status_hooks) h(d);
 }
 

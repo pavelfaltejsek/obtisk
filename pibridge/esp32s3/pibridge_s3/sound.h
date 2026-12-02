@@ -7,5 +7,6 @@
 void sound_begin();                 // starts the sound task (follows the config: sound, pins, volume)
 bool sound_play(const char* type);  // queue a sound ("ok", "place", ...); false = unknown / sound off
 void sound_stop();
+bool sound_ready();                 // I2S amp initialised
 void sound_json(JsonObject o);      // status
 void sound_tables_json(JsonObject o);  // {type: [[f0, f1, seconds], ...]} for the browser

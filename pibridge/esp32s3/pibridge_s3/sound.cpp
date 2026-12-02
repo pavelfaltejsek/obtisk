@@ -30,6 +30,13 @@ static const Note S_TEXT[] = {{1047, 1047, 0.12f}, {1568, 1568, 0.35f}};
 static const SoundDef SOUNDS[] = {DEF("ok", S_OK),         DEF("place", S_PLACE),     DEF("disq", S_DISQ),
                                   DEF("rental", S_RENTAL), DEF("unknown", S_UNKNOWN), DEF("text", S_TEXT)};
 
+// start-up beeps (led.cpp), not announcement types: not in the browser tables
+static const Note BEEP0[] = {{660, 660, 0.05f}};
+static const Note BEEP1[] = {{880, 880, 0.05f}};
+static const Note BEEP2[] = {{1109, 1109, 0.05f}};
+static const Note BEEP3[] = {{1319, 1319, 0.05f}, {0, 0, 0.04f}, {1760, 1760, 0.07f}};
+static const SoundDef BEEPS[] = {DEF("boot0", BEEP0), DEF("boot1", BEEP1), DEF("boot2", BEEP2), DEF("boot3", BEEP3)};
+
 static constexpr uint32_t RATE = 22050;
 static I2SClass i2s;
 static QueueHandle_t queue;
@@ -43,6 +50,8 @@ static struct {
 
 static const SoundDef* find(const char* type) {
   for (auto& s : SOUNDS)
+    if (!strcmp(s.type, type)) return &s;
+  for (auto& s : BEEPS)
     if (!strcmp(s.type, type)) return &s;
   return nullptr;
 }
@@ -124,6 +133,8 @@ bool sound_play(const char* type) {
 }
 
 void sound_stop() { stop_req = true; }
+
+bool sound_ready() { return st.on; }
 
 void sound_json(JsonObject o) {
   Config c = config_get();

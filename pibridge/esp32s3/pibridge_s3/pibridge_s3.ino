@@ -5,6 +5,7 @@
 
 #include "battery.h"
 #include "config.h"
+#include "led.h"
 #include "events.h"
 #include "lcd.h"
 #include "net.h"
@@ -82,6 +83,7 @@ void setup() {
   web_begin();
   sound_begin();
   battery_begin();
+  led_begin();
   pull_begin();
   lcd_ui_begin();
 }

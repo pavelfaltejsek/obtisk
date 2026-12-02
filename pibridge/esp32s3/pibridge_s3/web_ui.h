@@ -191,6 +191,14 @@ PersistentKeepalive = 25"></textarea>
   <select id="snd_test"><option>ok</option><option>place</option><option>disq</option><option>rental</option><option>unknown</option><option>text</option></select>
   <button onclick="post('/api/announce/sound',{type:$('snd_test').value}).then(()=>msg('m-snd','playing')).catch(e=>msg('m-snd',e.message,true))">Test</button>
   <span class="msg" id="m-snd"></span></div>
+<h3 class="small">RGB LED</h3>
+<div class="meta">On-board WS2812 (DevKitC GPIO48, v1.1 boards GPIO38; -1 = off). Copies the display colour
+  (announcements, card readouts); at start-up white → orange (no Wi-Fi) → yellow (no WireGuard) → green → off.
+  Keep the brightness low - at 100 % the LED draws ~50 mA and gets warm.</div>
+<div class="row"><label>Pin <input type="number" id="led_pin" class="num"></label>
+  <label>Brightness <input type="range" id="led_brightness" min="0" max="100"></label>
+  <label><input type="checkbox" id="led_beep"> beep at start-up</label>
+  <button onclick="saveLed()">Save</button><span class="msg" id="m-led"></span></div>
 <h3 class="small">Battery</h3>
 <div class="meta">Main battery through a resistor divider to an ADC1 pin (GPIO1-10, max ~3.1 V on the pin).
   Calibrate: measure the battery with a multimeter, enter the volts, press Calibrate (sets the ratio).</div>
@@ -246,7 +254,8 @@ function fill() {
   if (window.stationFill) window.stationFill(cfg);
   $('lcd').value = cfg.lcd; $('lcd_rotation').value = String(cfg.lcd_rotation);
   for (const k of ['lcd_sck','lcd_mosi','lcd_cs','lcd_dc','lcd_rst','lcd_bl','button_pin']) $(k).value = cfg[k];
-  for (const k of ['bat_pin','bat_ratio','bat_empty','bat_full']) $(k).value = cfg[k];
+  for (const k of ['bat_pin','bat_ratio','bat_empty','bat_full','led_pin','led_brightness']) $(k).value = cfg[k];
+  $('led_beep').checked = cfg.led_beep;
   $('sound').value = cfg.sound; for (const k of ['snd_bclk','snd_ws','snd_dout','snd_volume']) $(k).value = cfg[k];
   $('token').value = ''; $('token').placeholder = cfg.token_set ? 'token set (unchanged)' : 'Bearer token (optional)';
   $('token_clear').checked = false;
@@ -284,6 +293,8 @@ function saveLcd() {
   for (const k of ['lcd_sck','lcd_mosi','lcd_cs','lcd_dc','lcd_rst','lcd_bl','button_pin']) b[k] = +$(k).value;
   save(b, 'm-lcd');
 }
+function saveLed() { save({led_pin: +$('led_pin').value, led_brightness: +$('led_brightness').value,
+                           led_beep: $('led_beep').checked}, 'm-led'); }
 function saveBat() {
   const b = {};
   for (const k of ['bat_pin','bat_ratio','bat_empty','bat_full']) b[k] = +$(k).value;

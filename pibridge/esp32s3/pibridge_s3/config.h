@@ -48,6 +48,10 @@ struct Config {
   String sound = "none";
   int8_t snd_bclk = 4, snd_ws = 5, snd_dout = 6;
   uint8_t snd_volume = 70;          // 0-100
+  // on-board RGB LED (led.cpp)
+  int8_t led_pin = 48;              // WS2812 on the DevKitC (v1.1: 38), -1 = off
+  uint8_t led_brightness = 15;      // 0-100 %; full power gets the LED warm
+  bool led_beep = true;             // short beeps with the start-up colours
   // main battery through a resistor divider on an ADC1 pin (battery.cpp)
   int8_t bat_pin = -1;              // -1 = off
   float bat_ratio = 0;              // battery volts / pin volts; 0 = not calibrated

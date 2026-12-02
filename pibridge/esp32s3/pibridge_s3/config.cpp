@@ -83,6 +83,9 @@ void config_to_json(const Config& c, JsonObject o, bool secrets) {
   o["snd_ws"] = c.snd_ws;
   o["snd_dout"] = c.snd_dout;
   o["snd_volume"] = c.snd_volume;
+  o["led_pin"] = c.led_pin;
+  o["led_brightness"] = c.led_brightness;
+  o["led_beep"] = c.led_beep;
   o["bat_pin"] = c.bat_pin;
   o["bat_ratio"] = c.bat_ratio;
   o["bat_empty"] = c.bat_empty;
@@ -197,6 +200,19 @@ static String merge(Config& c, JsonObjectConst j) {
   pin("snd_ws", c.snd_ws);
   pin("snd_dout", c.snd_dout);
   pin("bat_pin", c.bat_pin);
+  pin("led_pin", c.led_pin);
+  if (j["led_brightness"].is<int>()) c.led_brightness = constrain(j["led_brightness"].as<int>(), 0, 100);
+  if (j["led_beep"].is<bool>()) c.led_beep = j["led_beep"];
+  if (c.led_pin >= 0) {
+    int8_t other[] = {c.lcd != "none" ? c.lcd_sck : (int8_t)-1, c.lcd != "none" ? c.lcd_mosi : (int8_t)-1,
+                      c.lcd != "none" ? c.lcd_cs : (int8_t)-1,  c.lcd != "none" ? c.lcd_dc : (int8_t)-1,
+                      c.lcd != "none" ? c.lcd_rst : (int8_t)-1, c.lcd != "none" ? c.lcd_bl : (int8_t)-1,
+                      c.button_pin, c.bat_pin, c.sound == "i2s" ? c.snd_bclk : (int8_t)-1,
+                      c.sound == "i2s" ? c.snd_ws : (int8_t)-1, c.sound == "i2s" ? c.snd_dout : (int8_t)-1,
+                      19, 20, 35, 36, 37, 43, 44};
+    for (int8_t u : other)
+      if (u == c.led_pin) return "led: GPIO" + String(c.led_pin) + " is already used";
+  }
   if (c.bat_pin >= 0 && (c.bat_pin < 1 || c.bat_pin > 10)) return "battery: use an ADC1 pin (GPIO1-10)";
   if (j["bat_ratio"].is<float>()) c.bat_ratio = constrain(j["bat_ratio"].as<float>(), 0.0f, 100.0f);
   if (j["bat_empty"].is<float>()) c.bat_empty = constrain(j["bat_empty"].as<float>(), 0.0f, 100.0f);

@@ -88,6 +88,21 @@ printed / failed jobs.
 BCLK GPIO4, WS/LRC GPIO5, DIN GPIO6, VIN 5 V, GND; volume 0-100. Tones are synthesised on the fly
 (`sound.cpp`, tables shared with `pi/announce.py`).
 
+## RGB LED (on-board WS2812)
+
+`led.cpp`, web UI *Display → RGB LED*: `led_pin` (DevKitC GPIO48, v1.1 boards GPIO38, -1 = off),
+`led_brightness` 0-100 % (default 15, gamma-corrected; at 100 % the LED draws ~50 mA and gets warm),
+`led_beep`.
+
+- Start-up: **white** → **orange** (no Wi-Fi) → **yellow** (Wi-Fi, WireGuard enabled but not up) →
+  **green** for 2 s (everything up) → off. Each step with a short rising beep on the I2S amp
+  (beeps only during start-up, at most 2 min).
+- Then it copies the LCD screen colour: announcements (OK green, place gold, DISQ red, rental blinking
+  red/white, unknown purple, text blue) and card readouts (OK green, error orange, failed read red).
+  The colour logic runs without an LCD too.
+- Idle: off; orange / yellow while Wi-Fi / WireGuard are down, green for 2 s when they come back.
+- Status `led` (`pin`, `color`, `phase`, `boot_done`).
+
 ## Main battery (ADC)
 
 Battery voltage through a resistor divider to an **ADC1** pin (GPIO1-10; ADC2 does not work with Wi-Fi),
