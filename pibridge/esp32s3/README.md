@@ -96,7 +96,8 @@ Web UI *Display → Battery*: pin, then measure the battery with a multimeter, e
 *Calibrate* (`POST /api/config {"bat_calibrate": 24.0}` → `bat_ratio` = battery V / pin V).
 Optional `bat_empty` / `bat_full` (volts for 0 / 100 %) add a percentage. Status `battery`
 (`voltage`, `adc_mv`, `percent`), LCD row *Bat*, uplink heartbeat `battery`.
-ObTisk4: 24 V battery, 10:1 divider on GPIO6, ratio 11.29 (2125 mV at 24.0 V).
+ObTisk4: 18 V tool battery (Parkside X20V / Makita LXT, Li-ion 5S: `bat_empty` 15.0, `bat_full` 21.0),
+10:1 divider on GPIO6, ratio 11.29 (calibrated with a 24.0 V supply: 2125 mV on the pin).
 
 ## Hardware notes
 

@@ -18,7 +18,7 @@ Units in use:
 | name | variant | address |
 |---|---|---|
 | **ObTisk2** | ESP32-S3 readout unit | `http://obtisk2.local/`, 192.168.25.98 |
-| **ObTisk4** | ESP32-S3, LCD, MAX98357A (BCLK 15, LRC 16, DIN 17), 24 V battery on GPIO6 | `http://obtisk4.local/`, 192.168.25.23 |
+| **ObTisk4** | ESP32-S3, LCD GMT020-02, MAX98357A (BCLK 15, LRC 16, DIN 17), 18 V Li-ion tool battery on GPIO6 | `http://obtisk4.local/`, 192.168.25.23 |
 | epsonprinter2 | Raspberry Pi (printer + SI) | 192.168.25.90, WireGuard 10.10.10.12 |
 
 ## What it does
