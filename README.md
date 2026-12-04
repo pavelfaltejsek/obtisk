@@ -11,13 +11,14 @@ The same job runs on three kinds of hardware with one shared HTTP API:
 |---|---|---|---|
 | **Raspberry Pi** | Pi Zero 2 W, TM-T88V USB, BSM7/8 + SRR dongles over USB, 3.2" SPI LCD, I2S amp | `pibridge/pi/` | [pibridge/README.md](pibridge/README.md) |
 | **ESP32-S3** | N8R8 DevKitC, USB host + hub (printer + SI adapter), SPI LCD, I2S amp, WireGuard | `pibridge/esp32s3/` | [pibridge/esp32s3/README.md](pibridge/esp32s3/README.md) |
-| **ESP32-C6** | Seeed XIAO ESP32C6 + MAX3232 → BSM7-RS232, battery | `pibridge/esp32/` | [pibridge/esp32/README.md](pibridge/esp32/README.md) |
+| **ESP32-C6** | Seeed XIAO ESP32C6 + MAX3232 → BSM7-RS232, battery, optional BLE receipt printer | `pibridge/esp32/` | [pibridge/esp32/README.md](pibridge/esp32/README.md) |
 
 Units in use:
 
 | name | variant | address |
 |---|---|---|
 | **ObTisk2** | ESP32-S3 readout unit | `http://obtisk2.local/`, 192.168.25.98 |
+| **ObTisk3** | ESP32-C6 readout unit (BSM7-RS232, battery), BLE receipt printer YHK-149B | `http://obtisk3.local/`, 192.168.25.99 |
 | **ObTisk4** | ESP32-S3, LCD GMT020-02, MAX98357A (BCLK 15, LRC 16, DIN 17), 18 V Li-ion tool battery on GPIO6 | `http://obtisk4.local/`, 192.168.25.23 |
 | epsonprinter2 | Raspberry Pi (printer + SI) | 192.168.25.90, WireGuard 10.10.10.12 |
 
@@ -118,6 +119,7 @@ full-screen app named after the unit (ObTisk2) with its own icon. Set Auto-Lock 
 | `/api/announce`, `/display` | `:8081` | ✓ | – |
 | pull from a server (passive mode) | `:8081` (si.env) | ✓ | – |
 | firmware update `POST /update` | – | ✓ | ✓ |
+| BLE receipt printer for readouts, stored readouts `/api/readouts` | – | – | ✓ |
 | crash info: `reset_reason` in status, `/api/coredump`, `/api/coredump.elf` | – | ✓ | – |
 
 ## Repository layout
@@ -141,7 +143,7 @@ announcement types / sound tables in `pi/announce.py` and `esp32s3/pibridge_s3/{
 |---|---|---|
 | `esp32s3/pibridge_s3/display_html.h` | `pi/web/display.html` | `pibridge/esp32s3/tools/mkdisplay.sh` |
 | `esp32s3/pibridge_s3/icon_png.h`, `pi/web/icon.png` | `esp32s3/tools/mkicon.py` | `python3 pibridge/esp32s3/tools/mkicon.py` (Pillow) |
-| `esp32s3/pibridge_s3/lcd_fonts.h` | Terminus console fonts | `pibridge/esp32s3/tools/mkfont.py` |
+| `esp32/lib/pibridge_common/src/lcd_fonts.h` (S3 LCD + BLE receipts) | Terminus console fonts | `pibridge/esp32s3/tools/mkfont.py` |
 
 ## Build and deploy
 

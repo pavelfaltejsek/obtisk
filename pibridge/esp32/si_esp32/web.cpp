@@ -5,10 +5,13 @@
 #include <WiFi.h>
 
 #include "battery.h"
+#include "ble_printer.h"
+#include "si_receipt.h"
 #include "config.h"
 #include "events.h"
 #include "net.h"
 #include "punchlog.h"
+#include "readlog.h"
 #include "station.h"
 #include "station_web.h"
 #include "uplink.h"
@@ -61,6 +64,8 @@ void status_json(JsonDocument& d) {
   punchlog_json(d["remote_input"].to<JsonObject>());
   uplink_json(d["uplink"].to<JsonObject>());
   wg_json(d["wireguard"].to<JsonObject>());
+  ble_printer_json(d["printer"].to<JsonObject>());
+  readlog_json(d["readouts"].to<JsonObject>());
   events_history_json(d["history"].to<JsonArray>());
 }
 
@@ -100,6 +105,111 @@ static void api_simulate() {
   uint32_t card = in["card"] | 8123456;
   uint16_t code = in["code"] | 0;
   station_simulate(card, code);
+  JsonDocument d;
+  d["ok"] = true;
+  send_json(d);
+}
+
+// test receipt on the BLE printer (a made-up card)
+static void api_printer_test() {
+  if (!auth()) return;
+  si::Card c;
+  c.number = 8123456;
+  c.kind = "SI10/11/SIAC";
+  c.start = 10 * 3600 * si::UNITS;
+  int32_t t = c.start;
+  const uint16_t codes[] = {31, 45, 52, 33, 100};
+  for (uint16_t code : codes) c.punches.push_back({code, t += (150 + code * 3) * si::UNITS});
+  c.finish = t + 45 * si::UNITS;
+  Receipt r;
+  r.text("TEST TISKÁRNY", font32, Receipt::Center);
+  r.text("Příliš žluťoučký kůň", font20, Receipt::Center);
+  si_receipt(c, config_get().device_id.c_str(), r);
+  String err;
+  if (!ble_printer_print(std::move(r), err)) return send_error(409, err);
+  JsonDocument d;
+  d["ok"] = true;
+  send_json(d);
+}
+
+// --- stored readouts (readlog) ----------------------------------------------------
+static String iso_time(time_t t) {
+  if (!t) return "";
+  struct tm tm;
+  localtime_r(&t, &tm);
+  char b[24];
+  strftime(b, sizeof b, "%Y-%m-%d %H:%M:%S", &tm);
+  return b;
+}
+
+// GET /api/readouts            JSON array, oldest first
+// GET /api/readouts?format=csv one line per card: seq;read;card;kind;start;finish;check;punches;code;time;...
+static void api_readouts() {
+  if (!auth()) return;
+  bool csv = server.arg("format") == "csv";
+  server.sendHeader("Cache-Control", "no-store");
+  server.sendHeader("Content-Disposition", String("attachment; filename=\"") + config_get().device_id +
+                                               "-readouts." + (csv ? "csv" : "json") + "\"");
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, csv ? "text/csv; charset=utf-8" : "application/json", "");
+  if (csv) server.sendContent("seq;read;card;kind;start;finish;check;punches;code;time;...\n");
+  else server.sendContent("[");
+  bool first = true;
+  readlog_each([&](const ReadlogEntry& e) {
+    const si::Card& c = e.card;
+    String s;
+    if (csv) {
+      s = String(e.seq) + ";" + iso_time(e.ts) + ";" + c.number + ";" + e.kind + ";" + si::fmt_time(c.start) + ";" +
+          si::fmt_time(c.finish) + ";" + si::fmt_time(c.check) + ";" + c.punches.size();
+      for (auto& p : c.punches) s += ";" + String(p.code) + ";" + si::fmt_time(p.time);
+      s += "\n";
+    } else {
+      JsonDocument d;
+      d["seq"] = e.seq;
+      d["read"] = iso_time(e.ts);
+      d["card"] = c.number;
+      d["kind"] = e.kind;
+      d["start"] = si::fmt_time(c.start);
+      d["finish"] = si::fmt_time(c.finish);
+      d["check"] = si::fmt_time(c.check);
+      JsonArray pa = d["punches"].to<JsonArray>();
+      for (auto& p : c.punches) {
+        JsonArray x = pa.add<JsonArray>();
+        x.add(p.code);
+        x.add(si::fmt_time(p.time));
+      }
+      if (!first) s = ",\n";
+      serializeJson(d, s);
+    }
+    first = false;
+    server.sendContent(s);
+    return true;
+  });
+  if (!csv) server.sendContent("]\n");
+  server.sendContent("");
+}
+
+// POST {"card": n} - print the newest stored readout of card n again (no card / 0 = the last readout)
+static void api_readouts_print() {
+  if (!auth()) return;
+  JsonDocument in;
+  deserializeJson(in, server.arg("plain"));
+  ReadlogEntry e;
+  if (!readlog_find(in["card"] | 0, e)) return send_error(404, "no stored readout of that card");
+  Receipt r;
+  si_receipt(e.card, config_get().device_id.c_str(), r, e.ts, true);
+  String err;
+  if (!ble_printer_print(std::move(r), err)) return send_error(409, err);
+  JsonDocument d;
+  d["ok"] = true;
+  d["card"] = e.card.number;
+  d["seq"] = e.seq;
+  send_json(d);
+}
+
+static void api_readouts_clear() {
+  if (!auth()) return;
+  readlog_clear();
   JsonDocument d;
   d["ok"] = true;
   send_json(d);
@@ -185,6 +295,10 @@ void web_begin() {
   server.on("/api/scan", api_scan);
   server.on("/api/simulate", HTTP_POST, api_simulate);
   server.on("/api/reboot", HTTP_POST, api_reboot);
+  server.on("/api/printer/test", HTTP_POST, api_printer_test);
+  server.on("/api/readouts", HTTP_GET, api_readouts);
+  server.on("/api/readouts/print", HTTP_POST, api_readouts_print);
+  server.on("/api/readouts/clear", HTTP_POST, api_readouts_clear);
   server.on("/api/ap", HTTP_POST, api_ap);
   server.on("/api/wg/keygen", HTTP_POST, api_wg_keygen);
   server.on("/update", HTTP_POST, update_done, update_upload);

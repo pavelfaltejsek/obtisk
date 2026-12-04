@@ -69,6 +69,9 @@ void config_to_json(const Config& c, JsonObject o, bool secrets) {
   o["st_no_battery"] = c.st_no_battery;
   o["bat_pin"] = c.bat_pin;
   o["bat_ratio"] = c.bat_ratio;
+  o["prn_enabled"] = c.prn_enabled;
+  o["prn_name"] = c.prn_name;
+  o["prn_flip"] = c.prn_flip;
   o["tz"] = c.tz;
   o["ntp"] = c.ntp;
   o["wg_enabled"] = c.wg_enabled;
@@ -152,6 +155,13 @@ static String merge(Config& c, JsonObjectConst j) {
     c.bat_pin = constrain(p, -1, 6);
   }
   if (j["bat_ratio"].is<float>()) c.bat_ratio = constrain(j["bat_ratio"].as<float>(), 1.0f, 10.0f);
+  if (j["prn_enabled"].is<bool>()) c.prn_enabled = j["prn_enabled"];
+  if (j["prn_name"].is<const char*>()) {
+    c.prn_name = j["prn_name"].as<String>();
+    c.prn_name.trim();
+    if (c.prn_name.length() > 32) return "prn_name: up to 32 chars";
+  }
+  if (j["prn_flip"].is<bool>()) c.prn_flip = j["prn_flip"];
   if (j["tz"].is<const char*>()) c.tz = j["tz"].as<String>();
   if (j["ntp"].is<const char*>()) c.ntp = j["ntp"].as<String>();
   if (j["wg_conf"].is<const char*>()) {

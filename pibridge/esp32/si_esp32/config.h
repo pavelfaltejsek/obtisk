@@ -40,6 +40,10 @@ struct Config {
   // battery: ADC pin behind a voltage divider, -1 = none
   int8_t bat_pin = 0;               // XIAO A0
   float bat_ratio = 2.0f;           // divider ratio (2x equal resistors = 2.0)
+  // Bluetooth LE receipt printer (YHK-xxxx mini printer): every card is read out completely and printed
+  bool prn_enabled = false;
+  String prn_name;                  // name prefix or MAC, empty = first "YHK-" printer in range
+  bool prn_flip = false;            // receipt upside down
   // time
   String tz = "CET-1CEST,M3.5.0,M10.5.0/3";
   String ntp = "pool.ntp.org";

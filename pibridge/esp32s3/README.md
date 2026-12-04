@@ -131,7 +131,7 @@ ObTisk4: 18 V tool battery (Parkside X20V / Makita LXT, Li-ion 5S: `bat_empty` 1
 
 **LCD wiring (defaults):** VCC→3V3, GND, SCL→GPIO12, SDA→GPIO11, CS→GPIO10, DC→GPIO9, RES→GPIO8
 (GPIO10-12 are the native FSPI pins). Avoid GPIO35-37 (octal PSRAM), 19/20 (USB), 0/3/45/46
-(strapping), 43/44 (console). Fonts: `tools/mkfont.py` → `pibridge_s3/lcd_fonts.h` (Terminus from
+(strapping), 43/44 (console). Fonts: `tools/mkfont.py` → `../esp32/lib/pibridge_common/src/lcd_fonts.h` (Terminus from
 Debian console-setup-linux, the same fonts as on the Pi).
 
 ## Build / flash

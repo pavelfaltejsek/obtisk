@@ -50,6 +50,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
   <span><span class="dot" id="d-uplink"></span>Uplink</span><span id="s-uplink">-</span>
   <span><span class="dot" id="d-bat"></span>Battery</span><span id="s-bat">-</span>
   <span><span class="dot" id="d-wg"></span>WireGuard</span><span id="s-wg">-</span>
+  <span><span class="dot" id="d-prn"></span>Printer</span><span id="s-prn">-</span>
 </div>
 <div class="warn-text" id="s-warn"></div>
 
@@ -109,6 +110,28 @@ PersistentKeepalive = 25"></textarea>
 <div class="row"><label>Battery ADC GPIO <input type="number" id="bat_pin" class="num"></label>
   <label>divider ratio <input type="number" id="bat_ratio" class="num" step="0.01"></label></div>
 <div class="row"><button onclick="saveHw()">Save hardware</button><span class="msg" id="m-hw"></span></div>
+
+<h2>Receipt printer</h2>
+<div class="meta">Bluetooth LE mini thermal printer (58 mm, "YHK-xxxx", app QuickPrint). When on, every card is
+  read out completely (station in readout mode with handshake) and a receipt with punches and splits is printed.
+  The printer is free for the phone again 60 s after the last receipt.</div>
+<div class="row"><label><input type="checkbox" id="prn_enabled"> print every readout</label>
+  <label><input type="checkbox" id="prn_flip"> upside down</label></div>
+<div class="row"><label>Printer <input type="text" id="prn_name" placeholder="first YHK-xxxx"></label>
+  <span class="small">name prefix or MAC</span></div>
+<div class="row"><button onclick="savePrn()">Save printer</button>
+  <button onclick="post('/api/printer/test',{}).then(()=>msg('m-prn','test receipt queued')).catch(e=>msg('m-prn',e.message,true))">Test print</button>
+  <span class="msg" id="m-prn"></span></div>
+
+<h2>Stored readouts</h2>
+<div class="meta">The last ~124 complete readouts are kept in flash (also over a reboot); the oldest are
+  overwritten. Stored whenever a card is read out completely (printer on, or MeOS mode).</div>
+<div class="row"><span id="rl-count">-</span>
+  <a href="/api/readouts?format=csv">download CSV</a> <a href="/api/readouts">download JSON</a></div>
+<div class="row"><label>Card <input type="number" id="rl_card" placeholder="last" style="width:8rem"></label>
+  <button onclick="reprint()">Print again</button>
+  <button onclick="if(confirm('Delete all stored readouts?'))post('/api/readouts/clear',{}).then(()=>msg('m-rl','cleared'))">Clear</button>
+  <span class="msg" id="m-rl"></span></div>
 
 <h2>Device</h2>
 <div class="row"><label>Device ID <input type="text" id="device_id"></label></div>
@@ -170,10 +193,11 @@ async function save(body, m) {
 
 function fill() {
   document.querySelectorAll('input[name=mode]').forEach(r => r.checked = r.value === cfg.mode);
-  for (const k of ['url','heartbeat_s','meos_host','meos_port','units','rx_pin','tx_pin','bat_pin','bat_ratio','device_id','tz','ntp'])
+  for (const k of ['url','heartbeat_s','meos_host','meos_port','units','rx_pin','tx_pin','bat_pin','bat_ratio','prn_name','device_id','tz','ntp'])
     $(k).value = cfg[k];
   $('baud').value = String(cfg.baud);
   window.stationFill?.(cfg);
+  $('prn_enabled').checked = cfg.prn_enabled; $('prn_flip').checked = cfg.prn_flip;
   $('power_save').checked = cfg.power_save; $('ext_antenna').checked = cfg.ext_antenna;
   $('token').value = ''; $('token').placeholder = cfg.token_set ? 'token set (unchanged)' : 'Bearer token (optional)';
   $('ap_pass').value = ''; $('ap_pass').placeholder = cfg.ap_pass_set ? 'unchanged' : 'open AP';
@@ -215,6 +239,13 @@ function saveWifi() {
 function saveHw() {
   save({rx_pin: +$('rx_pin').value, tx_pin: +$('tx_pin').value, baud: +$('baud').value,
         bat_pin: +$('bat_pin').value, bat_ratio: +$('bat_ratio').value}, 'm-hw');
+}
+function savePrn() {
+  save({prn_enabled: $('prn_enabled').checked, prn_flip: $('prn_flip').checked, prn_name: $('prn_name').value}, 'm-prn');
+}
+async function reprint() {
+  try { const r = await post('/api/readouts/print', {card: +$('rl_card').value || 0}); msg('m-rl', `card ${r.card} queued`); }
+  catch (e) { msg('m-rl', e.message, true); }
 }
 function saveDev() {
   const b = {device_id: $('device_id').value, tz: $('tz').value, ntp: $('ntp').value};
@@ -304,6 +335,13 @@ async function refresh() {
   $('s-wg').textContent = g.state === 'off' ? 'off' : `${g.state}` + (g.address ? ` · ${g.address}` : '') +
     (g.endpoint ? ` · ${g.endpoint}` : '') + (g.handshake_age_s !== undefined ? ` · handshake ${fmtAge(g.handshake_age_s)} ago` : '') +
     (g.error ? ' - ' + g.error : '');
+  const p = s.printer;
+  dot('d-prn', p.state === 'off' ? '' : ['connected','idle','printing'].includes(p.state) && !p.error ? 'ok' : p.state === 'error' || p.state === 'not found' ? 'err' : 'warn');
+  $('s-prn').textContent = p.state === 'off' ? 'off' : p.state + (p.name ? ` · ${p.name}` : '') +
+    (p.volt_mv ? ` · ${(p.volt_mv / 1000).toFixed(1)} V` : '') + ` · printed ${p.printed}` +
+    (p.failed ? ` · failed ${p.failed}` : '') + (p.error ? ' - ' + p.error : '');
+  const rl = s.readouts;
+  $('rl-count').textContent = rl.capacity ? `${rl.count} stored (max ${rl.capacity})` : 'no storage partition';
   if (g.public_key && !$('wg_pub').querySelector('code')) $('wg_pub').textContent = 'Public key: ' + g.public_key;
   $('hist').innerHTML = '';
   for (const e of s.history) {

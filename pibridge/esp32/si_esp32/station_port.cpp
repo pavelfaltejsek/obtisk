@@ -27,6 +27,7 @@ void station_port_begin() {
     s.baud_tries = c.baud_tries;
     s.no_battery = c.st_no_battery;
     s.units = c.units;
+    s.full_readout = c.prn_enabled;  // the receipt needs all punches, not just the card number
     return s;
   };
   p.ready = [](String&) { return true; };

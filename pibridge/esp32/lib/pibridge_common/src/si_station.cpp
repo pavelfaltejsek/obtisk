@@ -13,6 +13,8 @@ static StationPort port;
 static SemaphoreHandle_t mtx;
 static volatile StationOut g_out = StationOut::Off;
 static volatile uint16_t g_units = 10;
+static volatile bool g_full = false;  // full readout in announce / off too
+static std::function<void(const si::Card&)> card_cb;
 static si::FrameParser parser;
 static std::vector<si::Frame> backlog;
 static uint32_t rx_bytes = 0;  // everything received, also noise that is no valid frame
@@ -445,7 +447,7 @@ static void handle(uint8_t cmd, const std::vector<uint8_t>& payload) {
   st.cards++;
   xSemaphoreGive(mtx);
 
-  if (mode != StationOut::Meos) {  // announce / off: the number is enough, no readout
+  if (mode != StationOut::Meos && !g_full) {  // announce / off: the number is enough, no readout
     Event e;
     e.type = EvType::Card;
     e.card = si::detected_card_number(cmd, payload.data(), payload.size());
@@ -482,11 +484,15 @@ static void handle(uint8_t cmd, const std::vector<uint8_t>& payload) {
   e.punches = card.punches.size();
   e.start = si::fmt_time(card.start);
   e.finish = si::fmt_time(card.finish);
-  bool ok = si::meos_card(card, g_units, e.record);
-  if (!ok) e.error = "fewer than 2 punches - MeOS TCP input cannot take it";
+  bool deliver = mode == StationOut::Announce && card.number;
+  if (mode == StationOut::Meos) {
+    deliver = si::meos_card(card, g_units, e.record);
+    if (!deliver) e.error = "fewer than 2 punches - MeOS TCP input cannot take it";
+  }
   log_i("card %u (%s): %u punches, start %s, finish %s", card.number, card.kind, e.punches, e.start.c_str(),
         e.finish.c_str());
-  events_push(std::move(e), ok);
+  events_push(std::move(e), deliver);
+  if (card_cb) card_cb(card);
 }
 
 void station_simulate(uint32_t card_no, uint16_t punch_code) {
@@ -508,19 +514,23 @@ void station_simulate(uint32_t card_no, uint16_t punch_code) {
   }
   e.type = EvType::Card;
   e.kind = "SI10/11/SIAC";
-  if (mode == StationOut::Meos) {  // a short course: start 30 min ago, three controls, finish now
-    si::Card c;
+  si::Card c;
+  if (mode == StationOut::Meos || g_full) {  // a short course: start 30 min ago, three controls, finish now
     c.number = card_no;
+    c.kind = "SI10/11/SIAC";
     c.start = std::max<int32_t>(0, now - 30 * 60 * si::UNITS);
     c.finish = now;
-    for (int i = 0; i < 3; i++) c.punches.push_back({(uint16_t)(31 + i), c.start + (i + 1) * 7 * 60 * si::UNITS});
+    for (int i = 0; i < 3; i++) c.punches.push_back({(uint16_t)(31 + i), c.start + (i + 1) * 7 * 60 * si::UNITS + i * 437});
     e.punches = c.punches.size();
     e.start = si::fmt_time(c.start);
     e.finish = si::fmt_time(c.finish);
-    si::meos_card(c, g_units, e.record);
+    if (mode == StationOut::Meos) si::meos_card(c, g_units, e.record);
   }
   events_push(std::move(e), mode != StationOut::Off);
+  if (c.number && card_cb) card_cb(c);
 }
+
+void station_on_card(std::function<void(const si::Card&)> cb) { card_cb = cb; }
 
 // --- task --------------------------------------------------------------------
 static void station_task(void*) {
@@ -539,6 +549,7 @@ static void station_task(void*) {
     tries38 = s.baud_tries;
     g_out = s.out;
     g_units = s.units;
+    g_full = s.full_readout;
     uint32_t key = port.key();
     bool ch = first || key != port_key || s.baud != baud_cfg || s.enabled != enabled;
     first = false;

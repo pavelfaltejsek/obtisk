@@ -10,6 +10,8 @@
 
 #include <functional>
 
+#include "si_protocol.h"
+
 enum class StationOut : uint8_t { Off = 0, Announce = 1, Meos = 2 };
 
 struct StationSettings {
@@ -20,6 +22,7 @@ struct StationSettings {
   int baud_tries = 3;
   bool no_battery = false;       // set the station clock after every (re)connect
   uint16_t units = 10;           // MeOS time units per second
+  bool full_readout = false;     // read the whole card also in announce / off (receipt printer)
 };
 
 // All callbacks run in the station task.
@@ -36,6 +39,8 @@ struct StationPort {
 };
 
 void station_begin(const StationPort& port);
+// called in the station task after every complete card readout (also simulated ones), e.g. to print it
+void station_on_card(std::function<void(const si::Card&)> cb);
 void station_json(JsonObject o);
 bool station_ready();
 uint16_t station_code();

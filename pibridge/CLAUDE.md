@@ -3,7 +3,8 @@
 Raspberry Pi (Pi Zero 2 W / Pi OS trixie (Debian 13, Python 3.13); host epsonprinter2) bridge for:
 (**ObTisk2 = ESP32-S3 readout unit, `obtisk2.local` / 192.168.25.98** – OTA: `esp32s3/build.sh ota 192.168.25.98`;
 **ObTisk4** = ESP32-S3 192.168.25.23, I2S 15/16/17, 18 V Li-ion 5S tool battery, divider on GPIO6 (`battery.cpp`);
-WS2812 LED GPIO48 copies the LCD colour + start-up white/orange/yellow/green with beeps (`led.cpp`)).
+WS2812 LED GPIO48 copies the LCD colour + start-up white/orange/yellow/green with beeps (`led.cpp`);
+**ObTisk3** = ESP32-C6 192.168.25.99 (`esp32/build.sh ota 192.168.25.99`), BLE receipt printer YHK-149B).
 Git repo root is the parent folder `ObTisk/` (README.md overview + .gitignore there; `konfigy` holds a WireGuard key - ignored).
 1. **Epson TM-T88V (USB, Printer class → /dev/tm88)** – `pi/tm88_bridge.py`, one process owns the printer,
    one serialized queue fed by: raw TCP 9100, polling of web job endpoint (GET next → print → POST ack),
@@ -26,6 +27,9 @@ Git repo root is the parent folder `ObTisk/` (README.md overview + .gitignore th
    with card number to a URL) / `meos` (full readout → MeOS TCP input). `si_protocol.cpp` ports
    `pi/si_protocol.py` – keep in sync. Up to 5 Wi-Fi networks + fallback AP. Station mode/code/beacon/clock set from the web UI;
    autosend punches served to MeOS remote input (`/roc`, `/mip`, MeOS polls; `punchlog.cpp`). See `esp32/README.md`.
+   BLE receipt printer (`ble_printer.cpp` YHK protocol: raster only, one GS v 0 per row; `si_receipt.cpp`
+   layout) + readout log in the `spiffs` partition (`readlog.cpp`, raw 1 KB slots) - all in pibridge_common.
+   C6 flash is ~96 % full (1.89 of 1.97 MB app slot) - little room for more features.
 5. **ESP32-S3 bridge (`esp32s3/`, N8R8 DevKitC clone, native USB = host via hub)** – TM-T88V USB printer
    class → raw TCP 9100 + Pi-compatible print API, SI via USB-serial (PL2303 HXN tested) in raw TCP 10001 /
    meos / announce mode, WireGuard. SRR dongle without handshake = state `listening` (autosend punches only),

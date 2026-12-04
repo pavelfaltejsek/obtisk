@@ -4,10 +4,13 @@
 #include <Arduino.h>
 
 #include "battery.h"
+#include "ble_printer.h"
 #include "config.h"
 #include "events.h"
 #include "net.h"
 #include "punchlog.h"
+#include "readlog.h"
+#include "si_receipt.h"
 #include "station.h"
 #include "uplink.h"
 #include "web.h"
@@ -113,6 +116,26 @@ void setup() {
   log_i("SI bridge %s, fw %s, mode %s", c.device_id.c_str(), FW_VERSION, mode_name(c.mode));
   events_begin();
   punchlog_begin();
+  ble_printer_begin(
+      [] {
+        Config c = config_get();
+        BlePrinterSettings s;
+        s.enabled = c.prn_enabled;
+        s.target = c.prn_name;
+        s.flip = c.prn_flip;
+        return s;
+      },
+      [] { return (uint32_t)g_cfg_gen; });
+  readlog_begin();
+  station_on_card([](const si::Card& card) {  // every complete readout: flash log + receipt
+    readlog_add(card);
+    Config c = config_get();
+    if (!c.prn_enabled) return;
+    Receipt r;
+    si_receipt(card, c.device_id.c_str(), r);
+    String err;
+    if (!ble_printer_print(std::move(r), err)) log_w("receipt: %s", err.c_str());
+  });
   station_port_begin();
   uplink_begin();
   net_begin();

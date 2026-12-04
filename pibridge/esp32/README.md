@@ -31,6 +31,38 @@ Station clock: the status shows its offset against NTP (checked every 10 min). "
 writes the device time. With **station has no backup battery** (`st_no_battery`) the clock is set
 automatically after every (re)connect to the station, as soon as NTP time is known.
 
+## Receipt printer (Bluetooth LE)
+
+A 58 mm Bluetooth mini thermal printer prints a receipt for every readout: card number, read time, start,
+every punch (`n. code HH:MM:SS` + split), finish, total time and the number of controls, in a big font
+(Terminus 16x32, 24 chars per line; cards with more than 40 punches get the 10x20 font for the punch rows).
+Web UI → *Receipt printer*: `prn_enabled`, `prn_name` (name prefix or MAC, empty = first `YHK-xxxx` in
+range), `prn_flip` (upside down), *Test print* (`POST /api/printer/test`). Status: `printer{}` with the
+printer's battery voltage.
+
+- With the printer on, the station reads every card **completely** also in mode `announce` / `off`
+  (station in readout mode with handshake); the announce POST still carries just the card number.
+- The unit connects when a receipt is due and lets go 60 s after the last one, so the phone app can
+  have the printer in between. Receipts wait in a queue of 4.
+- Tested printer: **YHK-149B** ("X3", app *QuickPrint*). It is graphics only (ESC/POS text is ignored)
+  and needs one `GS v 0` command per dot row over BLE - protocol notes in
+  `lib/pibridge_common/src/ble_printer.h`.
+
+## Stored readouts
+
+The last **124 complete readouts** (printer on, or mode `meos`) are kept in the flash partition
+`spiffs` (128 slots of 1 KB, up to 163 punches each; no file system) and survive a reboot or a flat
+battery. The oldest are overwritten four at a time.
+
+| endpoint | |
+|---|---|
+| `GET /api/readouts` | JSON array, oldest first: `seq`, `read`, `card`, `kind`, `start`, `finish`, `check`, `punches: [[code, time], ...]` |
+| `GET /api/readouts?format=csv` | one line per card: `seq;read;card;kind;start;finish;check;punches;code;time;...` |
+| `POST /api/readouts/print` `{"card": n}` | print the newest stored readout of card n again (0 = the last one), marked "DOTISK" |
+| `POST /api/readouts/clear` | delete all |
+
+Status `readouts{count, capacity, last_seq}`. Web UI → *Stored readouts* has the download links and the reprint.
+
 ## MeOS remote input (ROC / MIP)
 
 Punches from stations in control / start / finish / clear / check mode (autosend) are kept in RAM

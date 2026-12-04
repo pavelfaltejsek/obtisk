@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Convert the Terminus console fonts (PSF1/PSF2, from Debian console-setup-linux - same as on the Pi)
-into pibridge_s3/lcd_fonts.h with only the characters the LCD needs (ASCII + Czech + a few symbols).
+into esp32/lib/pibridge_common/src/lcd_fonts.h (shared: S3 LCD, BLE receipt printer) with only the characters the LCD needs (ASCII + Czech + a few symbols).
 
     python3 esp32s3/tools/mkfont.py
 """
@@ -66,7 +66,7 @@ def main() -> None:
         out.append(f"static const LcdFont {cname} = {{{w}, {h}, {(w + 7) // 8}, {len(chars)}, {cname}_cp, {cname}_bits}};")
         out.append("")
         print(f"{fname}: {w}x{h}, {len(chars)} glyphs")
-    (HERE.parent / "pibridge_s3" / "lcd_fonts.h").write_text("\n".join(out))
+    (HERE.parent.parent / "esp32" / "lib" / "pibridge_common" / "src" / "lcd_fonts.h").write_text("\n".join(out))
 
 
 if __name__ == "__main__":
